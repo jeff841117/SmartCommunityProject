@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SmartCommunity.SharedKernel\SmartCommunity.SharedKernel.csproj" />
+    <ProjectReference Include="..\Modules\SmartCommunity.Identity\SmartCommunity.Identity.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -45,6 +46,8 @@
     <Using Include="SmartCommunity.SharedKernel.Data" />
     <Using Include="SmartCommunity.SharedKernel.Time" />
     <Using Include="SmartCommunity.SharedKernel.Users" />
+    <!-- 各業務模組 -->
+    <Using Include="SmartCommunity.Identity" />
   </ItemGroup>
 
   <ItemGroup>

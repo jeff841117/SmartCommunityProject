@@ -1,9 +1,7 @@
-﻿using sql.Services;
-using Dapper;
+﻿using Dapper;
 using Microsoft.Data.SqlClient;
-using sql.Models;
 
-namespace sql.Repositories
+namespace SmartCommunity.Identity
 {
     // AccountRepository 專門處理 member 資料表（帳號）與 PasswordResetCodes（重設密碼驗證碼）的讀寫。
     //

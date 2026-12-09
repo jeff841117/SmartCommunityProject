@@ -13,6 +13,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartCommunity.SharedKernel", "src\SmartCommunity.SharedKernel\SmartCommunity.SharedKernel.csproj", "{D3A2D3AC-0AFB-4935-856C-153B70C5DEB2}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Modules", "Modules", "{EC447DCF-ABFA-6E24-52A5-D7FD48A5C558}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartCommunity.Identity", "src\Modules\SmartCommunity.Identity\SmartCommunity.Identity.csproj", "{8DAC930E-69CC-4B66-88DA-7831D9F068BD}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -59,6 +63,18 @@ Global
 		{D3A2D3AC-0AFB-4935-856C-153B70C5DEB2}.Release|x64.Build.0 = Release|Any CPU
 		{D3A2D3AC-0AFB-4935-856C-153B70C5DEB2}.Release|x86.ActiveCfg = Release|Any CPU
 		{D3A2D3AC-0AFB-4935-856C-153B70C5DEB2}.Release|x86.Build.0 = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|x64.Build.0 = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Debug|x86.Build.0 = Debug|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|x64.ActiveCfg = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|x64.Build.0 = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|x86.ActiveCfg = Release|Any CPU
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -66,6 +82,8 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{76DDE3C7-3E84-46F8-B389-4D01656AD9C3} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{D3A2D3AC-0AFB-4935-856C-153B70C5DEB2} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{EC447DCF-ABFA-6E24-52A5-D7FD48A5C558} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{8DAC930E-69CC-4B66-88DA-7831D9F068BD} = {EC447DCF-ABFA-6E24-52A5-D7FD48A5C558}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {8F8FE740-2A88-4A17-9D7C-B6A42FD38DD2}

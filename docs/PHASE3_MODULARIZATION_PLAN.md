@@ -90,6 +90,12 @@ tests/
 模組會用到 `IWebHostEnvironment`、`IMemoryCache` 等 ASP.NET Core 型別，模組專案要加 `<FrameworkReference Include="Microsoft.AspNetCore.App" />`。
 `AppAuthentication`、`CurrentUserService` 依賴 HttpContext，留在 `Web`。
 
+實作備註：
+- `AccountService` 清除登入快取原本呼叫 Web 的 `AppAuthentication`，改為 Identity 的 `AuthStateCache`（快取鍵字串不變），Web 轉呼叫它。
+- 模組改用 `IHostEnvironment`（只需要 ContentRootPath 與環境名稱），不綁定網站主機。
+- `AccountManagementOptions`、`AccountDisplayHelper` 偏畫面用途（下拉選單、中文顯示），因帳號查詢會用到先放在 Identity；
+  之後若 Identity 要給其他介面（例如 App）使用，顯示文字再拆回 Web。
+
 **完成標準**：Identity 只參照 `SharedKernel`；登入、註冊、忘記密碼流程的測試全部通過；煙霧測試含登入。
 
 ### 3-4 Reservation 模組

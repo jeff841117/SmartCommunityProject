@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Identity
 {
     // PasswordResetCodeRecord 對應 PasswordResetCodes 資料表的核心欄位。
     public class PasswordResetCodeRecord
