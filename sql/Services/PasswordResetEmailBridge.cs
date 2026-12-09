@@ -22,6 +22,12 @@ namespace sql.Services
 
         public PasswordResetEmailSendResult SendResetCodeEmail(PasswordResetEmailRequest request)
         {
+            // 測試橋接（把驗證碼寫進 RuntimeLogs 檔案）只允許在開發環境使用。
+            // 原因：橋接檔案裡是驗證碼明碼，正式環境若走這條路，驗證碼會落地在伺服器檔案，
+            // 而且呼叫端過去會把驗證碼回給申請者，等於任何人都能重設別人的密碼。
+            // 之後若要在測試站也使用橋接，請改用專屬的環境名稱判斷，不要放寬成所有環境。
+            var allowFallback = _environment.IsDevelopment();
+
             try
             {
                 if (_options.EnablePythonBridge)
@@ -29,25 +35,35 @@ namespace sql.Services
                     return TrySendWithPython(request);
                 }
 
-                return WriteFallbackLog(
-                    request,
-                    "目前未啟用 Python 寄信，已改記錄到測試橋接檔案。");
+                if (allowFallback)
+                {
+                    return WriteFallbackLog(
+                        request,
+                        "目前未啟用 Python 寄信，已改記錄到測試橋接檔案。");
+                }
+
+                return new PasswordResetEmailSendResult
+                {
+                    Success = false,
+                    Message = "目前無法寄送驗證碼，請稍後再試或聯絡管理員。"
+                };
             }
             catch (Exception ex)
             {
                 WriteErrorLog(request, ex);
 
-                if (_options.FallbackToLogWhenUnavailable)
+                if (allowFallback && _options.FallbackToLogWhenUnavailable)
                 {
                     return WriteFallbackLog(
                         request,
                         $"Python / SMTP 寄信失敗，已改記錄到測試橋接檔案。原因：{ex.Message}");
                 }
 
+                // 例外原文只寫進錯誤紀錄，不回給使用者。
                 return new PasswordResetEmailSendResult
                 {
                     Success = false,
-                    Message = $"寄信失敗：{ex.Message}"
+                    Message = "目前無法寄送驗證碼，請稍後再試或聯絡管理員。"
                 };
             }
         }
@@ -172,7 +188,7 @@ namespace sql.Services
                 request.UserId,
                 request.UserName,
                 request.Email,
-                request.VerificationCode,
+                // 錯誤紀錄不寫驗證碼：追查寄信失敗用不到它，寫進檔案只會多一個外洩點。
                 ExceptionType = exception.GetType().FullName,
                 exception.Message,
                 exception.StackTrace

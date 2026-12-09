@@ -5,3 +5,6 @@
 *.suo
 *.log
 test-*.log
+
+# 寄信與資料庫私密設定僅保留本機，包含建置與發佈目錄內的副本。
+**/appsettings.LocalSecrets.json

@@ -4,6 +4,7 @@
 }
 
 <link href="~/css/addAccount.css" rel="stylesheet" asp-append-version="true">
+<link href="~/css/auth-navigation.css" rel="stylesheet" asp-append-version="true">
 <div class="header-section">
     <div class="container">
         <h1 class="display-4 fw-bold">新增帳號</h1>
@@ -13,6 +14,10 @@
 
 <div class="container">
     <div class="form-container">
+        @* 使用固定登入路由，避免返回上一頁時重新送出註冊表單。 *@
+        <nav class="auth-navigation" aria-label="帳號導覽">
+            <a asp-controller="Account" asp-action="Login" class="auth-nav-link"><span aria-hidden="true">←</span> 返回登入</a>
+        </nav>
         <form method="post" action="/Home/addAccount">
             @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
             {

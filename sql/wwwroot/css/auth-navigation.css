@@ -1,0 +1,54 @@
+/* 帳號頁共用次要操作；擴充新入口時沿用此類別，保持樣式與點擊範圍一致。 */
+.auth-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.auth-navigation--footer {
+    margin-bottom: 0;
+}
+
+.auth-nav-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 10px 18px;
+    border: 1px solid #d6c8f3;
+    border-radius: 12px;
+    background: #f7f3ff;
+    color: #5723a6;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.5;
+    text-decoration: none;
+    transition: background-color .15s ease, border-color .15s ease;
+}
+
+.auth-navigation--footer .auth-nav-link {
+    flex: 1 1 120px;
+}
+
+.auth-nav-link:hover {
+    background: #eee5ff;
+    border-color: #8d63ce;
+    color: #432078;
+    text-decoration: none;
+}
+
+.auth-nav-link:focus-visible {
+    outline: 3px solid #2575fc;
+    outline-offset: 3px;
+}
+
+.auth-nav-link:active {
+    background: #e2d4fb;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-nav-link { transition: none; }
+}
