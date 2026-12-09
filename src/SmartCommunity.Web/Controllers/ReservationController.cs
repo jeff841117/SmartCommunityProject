@@ -1,6 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 
-namespace sql.Controllers
+namespace SmartCommunity.Web.Controllers
 {
     public class ReservationController : Controller
     {

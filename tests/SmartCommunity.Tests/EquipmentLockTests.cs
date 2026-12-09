@@ -1,7 +1,7 @@
-using sql.Models;
+using SmartCommunity.Web.Models;
 using System.Diagnostics;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     [Collection("Database")]
     public class EquipmentLockTests

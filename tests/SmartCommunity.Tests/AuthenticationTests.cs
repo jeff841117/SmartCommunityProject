@@ -5,7 +5,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 登入與權限的端到端測試：在測試裡實際啟動整個網站（連到測試資料庫），用 HTTP 請求驗證。
     //

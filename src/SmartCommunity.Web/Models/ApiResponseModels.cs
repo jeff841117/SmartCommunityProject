@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Web.Models
 {
     // 網站專用的回應格式（登入狀態、可用性摘要、診斷頁）。通用格式在 SharedKernel/Api/ApiResponseModels.cs。
 

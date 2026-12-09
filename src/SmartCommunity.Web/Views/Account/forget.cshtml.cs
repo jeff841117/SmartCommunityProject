@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
-namespace sql.Views.Account
+namespace SmartCommunity.Web.Views.Account
 {
     public class forgetModel : PageModel
     {

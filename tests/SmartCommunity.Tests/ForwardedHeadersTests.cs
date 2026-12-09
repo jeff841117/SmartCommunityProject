@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using System.Net;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 正式站架構：瀏覽器 --https--> Cloudflare --> cloudflared --http--> 本機網站。
     // 網站本身收到的是 http，但 cloudflared 會帶 X-Forwarded-Proto: https 告訴網站「使用者其實是走 https」。

@@ -3,7 +3,7 @@ using DbUp.Engine.Output;
 using Microsoft.Data.SqlClient;
 using System.Reflection;
 
-namespace sql.Database
+namespace SmartCommunity.Web.Database
 {
     // DatabaseMigrator：用 DbUp 依序執行 Database/Migrations 底下的 SQL 腳本。
     //

@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 驗證「查帳號不會再對 member 表執行 ALTER TABLE」。
     // 做法：在測試資料庫掛一個 DDL 觸發程序，只要有人改 member 表結構就記一筆，

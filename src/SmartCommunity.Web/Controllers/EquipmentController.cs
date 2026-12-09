@@ -1,9 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 using System.Diagnostics;
 
-namespace sql.Controllers
+namespace SmartCommunity.Web.Controllers
 {
     // EquipmentController 是設備、預約、排隊相關的主要入口。
     // 這次重構的重點之一，是把設備操作也收斂到 EquipmentService，

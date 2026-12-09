@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Services
+namespace SmartCommunity.Web.Services
 {
     // GlobalExceptionHandler：所有沒被 action 自己接住的例外，最後都會到這裡。
     //

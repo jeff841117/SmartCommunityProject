@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 排隊（WaitingQueue）讀寫與補位流程的測試。
     // 用途：QueueRepository 改用 Dapper 時，確認排序、NULL 欄位預設值、取消排隊、管理者取消、

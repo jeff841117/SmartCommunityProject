@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Xml.Linq;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 架構測試：用反射檢查專案之間的參照方向，守住模組化的邊界。
     // 規則（見 docs/PHASE3_MODULARIZATION_PLAN.md）：

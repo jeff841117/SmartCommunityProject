@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 管理者操作紀錄（稽核）的讀寫測試。
     // 用途：Repository 改用 Dapper 時，確認寫入、每一種篩選條件、分頁與匯出的結果都和原本一樣。

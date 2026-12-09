@@ -1,4 +1,4 @@
-﻿namespace sql.Models
+﻿namespace SmartCommunity.Web.Models
 {
     public class EquipmentManagementPageViewModel
     {

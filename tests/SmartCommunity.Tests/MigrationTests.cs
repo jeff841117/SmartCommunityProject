@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Database;
+using SmartCommunity.Web.Database;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 驗證資料庫 migration：
     // 1. 從空資料庫可以建出完整結構（CI、新環境都靠這個）。

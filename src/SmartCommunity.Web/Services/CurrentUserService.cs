@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
 
-namespace sql.Services
+namespace SmartCommunity.Web.Services
 {
     // 這個 Service 專門負責整理「目前登入者」資訊。
     // 以前每個地方自己讀 Session，久了會很亂；現在統一集中在這裡。

@@ -118,19 +118,27 @@ tests/
 - 新增架構測試：用反射檢查「模組不參照其他模組、SharedKernel 不參照任何模組」。
 - 更新 `docs/ARCHITECTURE.md` 與 README 的結構圖。
 
+實作備註：
+- 新增 `ModuleRegistrationTests`：啟動真正的網站主機，確認每個模組的服務取得到、生命週期（每個請求一份 / 單例）與兩個背景服務的順序都和以前一樣。
+- 寫這個測試時發現既有問題：`appsettings.LocalSecrets.json` 原本用 `AddJsonFile` 加在設定來源最後，會蓋過環境變數與測試設定，
+  所以用環境變數關掉寄信（`PasswordResetEmail__EnablePythonBridge=false`）其實關不掉。
+  已改成插在 `appsettings*.json` 之後、環境變數之前（和 ASP.NET Core user secrets 相同位置），並加測試固定這個順序。
+
 **完成標準**：架構測試通過；文件裡的結構和實際資料夾一致；既有測試全部通過。
 
 ## 五、這一階段的驗收總表
 
-- [ ] 既有測試（3-1 完成時 77 個）全部通過，CI 綠燈。
-- [ ] 發佈輸出仍是 `sql.dll`，正式站部署時不用改 pm2 設定。
-- [ ] 正式資料庫啟動時不會重跑任何 migration。
-- [ ] 網址、設定鍵、登入狀態都不受影響。
-- [ ] 架構測試保證模組邊界。
+- [x] 既有測試全部通過（3-5 完成時共 101 個），CI 綠燈。
+- [x] 發佈輸出仍是 `sql.dll`，正式站部署時不用改 pm2 設定。
+- [x] 正式資料庫啟動時不會重跑任何 migration（資源名稱以 LogicalName 固定，有測試保護）。
+- [x] 網址、設定鍵、登入狀態都不受影響（swagger.json 搬移前後逐字相同）。
+- [x] 架構測試保證模組邊界（反射與 csproj 兩層檢查）。
 
 ## 六、部署注意（給之後真的要部署時）
 
 - 發佈指令的專案路徑從 `sql/sql.csproj` 改成 `src/SmartCommunity.Web/SmartCommunity.Web.csproj`，輸出目錄與 `sql.dll` 不變。
 - 部署前先用正式資料庫的備份還原到 `_tests` 資料庫，以新版本啟動一次，確認 SchemaVersions 筆數沒有增加。
 - 命名空間改成 `SmartCommunity.*` 後，log 分類名稱會跟著變；之後若在 appsettings 依分類設定 log 等級，要用新名稱。
+- 設定載入順序改了：`appsettings.LocalSecrets.json` 現在會被環境變數覆蓋（以前是它蓋過環境變數）。
+  部署前確認正式站 pm2 沒有設定和 LocalSecrets 同名、但值不同的環境變數（例如 `PasswordResetEmail__*`、`ConnectionStrings__Default`），否則部署後會改用環境變數的值。
 - 本機開發用 `dotnet run` 時，執行目錄變了會產生新的 DataProtection 金鑰，本機瀏覽器要重新登入一次；正式站執行目錄不變，不受影響。

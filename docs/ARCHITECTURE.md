@@ -16,85 +16,60 @@
 - `Session`
 - `Swagger`
 
-## 2. 主要目錄
+## 2. 專案結構：模組化單體（Modular Monolith）
 
-### 程式主體
+一個網站、一次部署，但程式依「業務模組」分成幾個專案。新增模組（公告、住戶、快遞、帳單）時不用改動既有模組。
+詳細的搬移過程與取捨見 [第 3 階段模組化交接包](./PHASE3_MODULARIZATION_PLAN.md)。
 
-- `sql/Controllers`
-- `sql/Services`
-- `sql/Repositories`
-- `sql/Models`
-- `sql/Views`
-- `sql/wwwroot`
+```text
+SmartCommunity.sln
+src/
+  SmartCommunity.Web/                網站入口：Program.cs、Controllers、Views、wwwroot、appsettings、DB migration
+                                     （組件名稱仍為 sql，正式站用 pm2 執行 dotnet sql.dll）
+  SmartCommunity.SharedKernel/       各模組共用：台灣時鐘、資料庫連線、API 回應格式、業務例外、稽核紀錄、目前登入者
+  Modules/
+    SmartCommunity.Identity/         帳號、登入驗證、忘記密碼（含背景寄信佇列）
+    SmartCommunity.Reservations/     設備、預約、排隊、觀察者、背景到期檢查
+tests/
+  SmartCommunity.Tests/              整合測試、並行測試、架構測試
+```
 
-### 文件與展示素材
+```mermaid
+flowchart TB
+    Web["SmartCommunity.Web<br/>Controllers / Views / API"]
+    Identity["Identity 模組"]
+    Reservations["Reservations 模組"]
+    Kernel["SharedKernel"]
+    DB["SQL Server"]
+
+    Web --> Identity
+    Web --> Reservations
+    Web --> Kernel
+    Identity --> Kernel
+    Reservations --> Kernel
+    Identity --> DB
+    Reservations --> DB
+    Kernel --> DB
+```
+
+依賴規則（`ArchitectureTests` 會自動檢查，違反時測試失敗）：
+
+- 模組只能參照 SharedKernel，**模組之間不互相參照**。例如預約模組需要「目前登入者」，用的是 SharedKernel 的 `CurrentUser`，不參照 Identity。
+- SharedKernel 不參照網站或任何模組。
+- 每個模組提供 `AddXxxModule()` 擴充方法註冊自己的服務，`Program.cs` 只呼叫這幾行。
+
+每個模組內部仍是分層：
+
+| 層 | 負責 | 例子 |
+|
+
+## 3. 文件與展示素材
 
 - `README.md`
 - `docs/SETUP.md`
 - `docs/DEPLOYMENT.md`
 - `docs/SCREENSHOTS.md`
 - `docs/screenshots/`
-
-## 3. 實際分層
-
-### Controller 層
-
-負責：
-
-- 接收 MVC 頁面請求
-- 接收 API 請求
-- 組合輸入輸出
-
-代表檔案：
-
-- `sql/Controllers/AccountController.cs`
-- `sql/Controllers/EquipmentController.cs`
-- `sql/Controllers/ReservationController.cs`
-- `sql/Controllers/Api/ReservationsApiController.cs`
-
-### Service 層
-
-負責：
-
-- 預約流程規則
-- 排隊規則
-- 登入者資訊整理
-- 背景工作
-
-代表檔案：
-
-- `sql/Services/ReservationService.cs`
-- `sql/Services/QueueService.cs`
-- `sql/Services/CurrentUserService.cs`
-- `sql/Services/ExpiredReservationCheckerService.cs`
-
-### Repository 層
-
-負責：
-
-- SQL 查詢
-- 新增 / 更新 / 刪除
-- 資料存取邊界
-
-代表檔案：
-
-- `sql/Repositories/ReservationRepository.cs`
-- `sql/Repositories/QueueRepository.cs`
-- `sql/Repositories/AccountRepository.cs`
-
-### Model 層
-
-負責：
-
-- DTO / ResponseModel / ViewModel
-- 預約狀態資料
-- API 回應格式
-
-代表檔案：
-
-- `sql/Models/ReservationModel.cs`
-- `sql/Models/ApiResponseModels.cs`
-- `sql/Models/FutureReservationModels.cs`
 
 ## 4. 請求流程圖
 
@@ -104,9 +79,9 @@ flowchart LR
     User --> Swagger["Swagger UI"]
     MVC --> C["Controllers"]
     Swagger --> API["API Controllers"]
-    C --> S["Services"]
+    C --> S["模組 Services（Identity / Reservations）"]
     API --> S
-    S --> R["Repositories"]
+    S --> R["模組 Repositories"]
     R --> DB["SQL Server"]
 ```
 
@@ -139,6 +114,7 @@ flowchart LR
 
 目前可以這樣理解：
 
+- 已拆成模組化單體：網站、SharedKernel、Identity、Reservations 四個專案，架構測試守住依賴方向
 - 有明確的 `Controller / Service / Repository` 分層
 - 但仍保留較舊的 `DBmanager`
 - 有比較進階的元件，例如：

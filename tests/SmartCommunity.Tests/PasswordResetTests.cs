@@ -4,10 +4,10 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 忘記密碼的安全規則：
     // 1. 驗證碼錯誤次數以帳號計算，換全形字元、大小寫都不能多拿額度。

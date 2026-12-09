@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Caching.Memory;
-using sql.Models;
+using SmartCommunity.Web.Models;
 using System.Security.Claims;
 
-namespace sql.Services
+namespace SmartCommunity.Web.Services
 {
     // AppAuthentication：登入狀態改用 ASP.NET Core 的 Cookie 認證，取代原本手動寫 Session。
     //

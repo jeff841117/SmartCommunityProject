@@ -1,7 +1,7 @@
 ﻿using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 帳號資料表（member）與重設密碼驗證碼（PasswordResetCodes）的讀寫測試。
     // 用途：Repository 改用 Dapper 時，確認每個方法的結果都和原本一樣，特別是：

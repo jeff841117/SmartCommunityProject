@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 預約 Repository「查詢類」方法的測試（我的預約、後台清單、設備預約鏈、名額統計、清理歷史）。
     // 用途：改用 Dapper 時，確認篩選條件、排序、每個欄位、NULL 預設值與顯示文字都和原本一樣。
