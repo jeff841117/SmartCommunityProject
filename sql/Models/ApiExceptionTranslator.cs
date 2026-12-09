@@ -47,7 +47,10 @@
         private static bool IsBusinessRuleException(Exception exception)
         {
             var type = exception.GetType();
-            return type == typeof(ArgumentException) || type == typeof(InvalidOperationException);
+            return type == typeof(ArgumentException)
+                || type == typeof(InvalidOperationException)
+                // 等不到設備鎖（同一台設備同時操作太多）：訊息是「目前使用人數較多，請稍後再試。」
+                || exception is sql.Repositories.EquipmentBusyException;
         }
     }
 }

@@ -36,6 +36,10 @@ namespace sql.Repositories
                     return new ReservationResult { Success = false, Message = "設備不存在" };
                 }
 
+                // 從這裡開始到寫入完成，同一台設備一次只允許一個請求執行。
+                // 否則兩個請求會同時看到「還有空位」或「這個人還沒預約」，造成超賣或重複預約。
+                using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId);
+
                 var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
 
                 // 先擋掉重複預約，避免同一個人反覆建立相同設備的使用中資料。
@@ -113,6 +117,11 @@ namespace sql.Repositories
                     ExpectedStartTime = taiwanTime.AddMinutes(estimatedWaitTime)
                 };
             }
+            catch (EquipmentBusyException ex)
+            {
+                // 等不到設備鎖：訊息是我們自己寫的中文，可以直接顯示。
+                return new ReservationResult { Success = false, Message = ex.Message };
+            }
             catch (Exception ex)
             {
                 Console.WriteLine($"建立預約時發生錯誤: {ex.Message}");
@@ -141,6 +150,9 @@ namespace sql.Repositories
                 {
                     return new ReservationResult { Success = false, Message = "預約時段格式不正確" };
                 }
+
+                // 未來預約一樣是「先推算容量、再寫入」，同一台設備要排隊執行，避免兩人同時訂走最後一個名額。
+                using var equipmentLock = EquipmentLock.Acquire(_dbManager, request.EquipmentId);
 
                 var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
                 var reservedStartTime = reservationDate.ToDateTime(slotStartTime);
@@ -258,6 +270,10 @@ namespace sql.Repositories
                     ScheduledStartTime = reservedStartTime,
                     ScheduledEndTime = reservedEndTime
                 };
+            }
+            catch (EquipmentBusyException ex)
+            {
+                return new ReservationResult { Success = false, Message = ex.Message };
             }
             catch (Exception ex)
             {
@@ -451,6 +467,16 @@ namespace sql.Repositories
             {
                 _ = managerUserId;
 
+                // 調整時段也是「先推算容量、再寫入」，必須和建立未來預約共用設備鎖，
+                // 否則兩個操作同時把最後一個名額分配出去，就會超賣。
+                var lockEquipmentId = GetReservationEquipmentId(request.ReservationId);
+                if (lockEquipmentId == null)
+                {
+                    return new ReservationResult { Success = false, Message = "找不到要調整的預約" };
+                }
+
+                using var equipmentLock = EquipmentLock.Acquire(_dbManager, lockEquipmentId.Value);
+
                 var evaluation = EvaluateRescheduleScheduledReservation(request);
                 if (!evaluation.CanProceed || evaluation.ExistingReservation == null)
                 {
@@ -493,7 +519,12 @@ namespace sql.Repositories
                         CancelledByUserId = NULL,
                         EndedByType = NULL,
                         EndedByUserId = NULL
-                    WHERE Id = @Id", connection);
+                    WHERE Id = @Id
+                      AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
+                // 只允許調整「尚未開始」的未來預約：
+                // 如果背景服務剛好把它轉成使用中，沒有這個條件會被改回未來預約並清掉實際開始時間。
+                updateCmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
+                updateCmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
                 updateCmd.Parameters.AddWithValue("@StartTime", evaluation.ReservedStartTime);
                 updateCmd.Parameters.AddWithValue("@ReservedStartTime", evaluation.ReservedStartTime);
                 updateCmd.Parameters.AddWithValue("@ReservedEndTime", evaluation.ReservedEndTime);
@@ -525,6 +556,10 @@ namespace sql.Repositories
                     ScheduledStartTime = evaluation.ReservedStartTime,
                     ScheduledEndTime = evaluation.ReservedEndTime
                 };
+            }
+            catch (EquipmentBusyException ex)
+            {
+                return new ReservationResult { Success = false, Message = ex.Message };
             }
             catch (Exception ex)
             {
@@ -591,14 +626,22 @@ namespace sql.Repositories
                 {
                     try
                     {
+                        // WHERE 加上「目前仍是使用中」：
+                        // 從查詢到更新之間，使用者可能已經自己結束或被管理者取消，
+                        // 沒有這個條件會把已取消的紀錄改回已完成，還會多觸發一次補位。
                         using var updateCmd = new SqlCommand(@"
                             UPDATE Reservations
                             SET Status = @CompletedStatus, EndTime = @EndTime
-                            WHERE Id = @Id", connection);
+                            WHERE Id = @Id AND Status = @InProgressStatus", connection);
                         updateCmd.Parameters.AddWithValue("@CompletedStatus", (int)ReservationStatus.Completed);
+                        updateCmd.Parameters.AddWithValue("@InProgressStatus", (int)ReservationStatus.InProgress);
                         updateCmd.Parameters.AddWithValue("@EndTime", RepositorySqlHelper.GetTaiwanTime());
                         updateCmd.Parameters.AddWithValue("@Id", reservation.Id);
-                        updateCmd.ExecuteNonQuery();
+                        if (updateCmd.ExecuteNonQuery() == 0)
+                        {
+                            // 已經被別的流程處理過了，這裡不用再補位。
+                            continue;
+                        }
 
                         // 預約結束後，要立刻嘗試推進排隊，避免設備空著。
                         _queueProcessingCoordinator.ProcessEquipmentQueue(reservation.EquipmentId);
@@ -1486,6 +1529,22 @@ namespace sql.Repositories
             var dueReservations = GetDueScheduledReservations(connection);
             foreach (var reservation in dueReservations)
             {
+                // 到點流轉一樣是「先看名額、再轉成使用中或排隊」，要和建立預約、補位共用設備鎖。
+                // 每一筆預約處理完就釋放（using 範圍是這一圈迴圈），不會長時間佔住整台設備。
+                EquipmentLock equipmentLock;
+                try
+                {
+                    equipmentLock = EquipmentLock.Acquire(_dbManager, reservation.EquipmentId);
+                }
+                catch (EquipmentBusyException)
+                {
+                    // 這台設備正忙：先跳過這一筆，下一輪背景服務（約 1 分鐘後）會再處理，
+                    // 不要讓一台設備的忙碌中斷其他設備的到點流轉。
+                    continue;
+                }
+
+                using var heldEquipmentLock = equipmentLock;
+
                 var equipment = RepositorySqlHelper.GetEquipmentById(connection, reservation.EquipmentId);
                 if (equipment == null)
                 {
@@ -1497,8 +1556,11 @@ namespace sql.Repositories
 
                 if (currentUsers < equipment.MaxUsers && waitingCount == 0)
                 {
-                    PromoteScheduledReservationToInProgress(connection, reservation.Id);
-                    _equipmentStateNotifier.Notify(reservation.EquipmentId);
+                    // 回傳 false 代表這筆預約在等鎖期間已被取消或處理，不再通知。
+                    if (PromoteScheduledReservationToInProgress(connection, reservation.Id))
+                    {
+                        _equipmentStateNotifier.Notify(reservation.EquipmentId);
+                    }
                     continue;
                 }
 
@@ -1507,8 +1569,14 @@ namespace sql.Repositories
                     continue;
                 }
 
+                // 先改狀態、成功了才加入排隊：
+                // 如果這筆預約剛好被取消，狀態更新會影響 0 筆，就不會留下孤兒排隊紀錄。
+                if (!MarkScheduledReservationAsWaiting(connection, reservation.Id))
+                {
+                    continue;
+                }
+
                 AddToWaitingQueue(connection, reservation.EquipmentId, reservation.UserId, reservation.Id, 2);
-                MarkScheduledReservationAsWaiting(connection, reservation.Id);
 
                 // 併入排隊後立刻嘗試跑一次補位，
                 // 這樣若前面隊列其實已可前進，就不用等下一輪背景服務。
@@ -1564,7 +1632,19 @@ namespace sql.Repositories
             return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
         }
 
-        private static void PromoteScheduledReservationToInProgress(SqlConnection connection, int reservationId)
+        // 查出某筆預約屬於哪一台設備，用來在讀取完整資料前先拿到正確的設備鎖。
+        private byte? GetReservationEquipmentId(int reservationId)
+        {
+            using var connection = _dbManager.CreateConnection();
+            connection.Open();
+            using var cmd = new SqlCommand("SELECT EquipmentId FROM Reservations WHERE Id = @Id", connection);
+            cmd.Parameters.AddWithValue("@Id", reservationId);
+            var value = cmd.ExecuteScalar();
+            return value == null || value == DBNull.Value ? null : Convert.ToByte(value);
+        }
+
+        // 只有「仍是未來預約狀態」的紀錄才轉成使用中；回傳是否真的有更新。
+        private static bool PromoteScheduledReservationToInProgress(SqlConnection connection, int reservationId)
         {
             var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
 
@@ -1573,23 +1653,30 @@ namespace sql.Repositories
                 SET Status = @Status,
                     StartTime = @StartTime,
                     ActualStartTime = @ActualStartTime
-                WHERE Id = @Id", connection);
+                WHERE Id = @Id
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
             cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
             cmd.Parameters.AddWithValue("@StartTime", taiwanTime);
             cmd.Parameters.AddWithValue("@ActualStartTime", taiwanTime);
             cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.ExecuteNonQuery();
+            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
+            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
+            return cmd.ExecuteNonQuery() > 0;
         }
 
-        private static void MarkScheduledReservationAsWaiting(SqlConnection connection, int reservationId)
+        // 只有「仍是未來預約狀態」的紀錄才轉成排隊中；回傳是否真的有更新。
+        private static bool MarkScheduledReservationAsWaiting(SqlConnection connection, int reservationId)
         {
             using var cmd = new SqlCommand(@"
                 UPDATE Reservations
                 SET Status = @Status
-                WHERE Id = @Id", connection);
+                WHERE Id = @Id
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
             cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Waiting);
             cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.ExecuteNonQuery();
+            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
+            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
+            return cmd.ExecuteNonQuery() > 0;
         }
 
         private class DueScheduledReservationInfo
