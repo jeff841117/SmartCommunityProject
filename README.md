@@ -1,5 +1,11 @@
 ﻿# Smart Community Reservation System
 
+## 文件同步狀態補充（2026-05）
+
+- 目前 README、架構圖、Setup、Deployment、Testing、Secrets、Screenshots 文件已補齊
+- 截圖展示已改用正式版本
+- Swagger 展示已納入作品集說明
+
 這是一個以 **ASP.NET Core MVC (.NET 8)** 開發的設備預約與排隊系統作品集專案。
 
 本專案從既有系統需求出發，重新整理為可展示的完整作品集，重點放在：
@@ -163,3 +169,4 @@ screenshots 規劃與建議檔名：
 - 架構圖與流程圖
 - 畫面展示與作品集整理
 - [CI / Docker 規劃](./docs/CI_DOCKER_PLAN.md)
+

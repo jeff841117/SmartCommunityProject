@@ -1,5 +1,14 @@
 ﻿# CI / Docker 規劃說明
 
+## 目前狀態補充（2026-05）
+
+- README、架構圖、Setup、Deployment、Testing、Secrets 與 screenshots 規劃已補齊
+- Swagger 已落地，可作為作品集展示的一部分
+- 截圖素材已整理並掛入 README
+- CI 與 Docker 目前仍屬規劃階段，尚未真正落地
+
+下方內容保留作為下一步規劃方向。
+
 本文件說明目前作品集專案為何尚未正式加入 CI、Dockerfile 與 docker-compose，並整理後續可行方向。
 
 ## 目前狀態
@@ -67,3 +76,4 @@
 - CI / Docker 已有規劃，但會在資料庫與部署策略穩定後再補上
 
 這樣比放一份沒有驗證過的 Docker / CI 更有說服力。
+

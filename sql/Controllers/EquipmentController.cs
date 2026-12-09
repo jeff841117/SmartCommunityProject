@@ -36,6 +36,7 @@ namespace sql.Controllers
 
         public IActionResult Index()
         {
+            // 先檢查是否需要將目前使用者重新導向，若需要則直接返回，不再執行後續流程
             var accessRedirect = EnsureManagerRedirect();
             if (accessRedirect != null)
             {
@@ -681,7 +682,7 @@ namespace sql.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "取得設備 {EquipmentId} 排隊偵錯資訊時發生錯誤", equipmentId);
-                return Json(ApiResponseFactory.DataFailure<QueueDebugInfoResponse>(ex.Message));
+                return Json(ApiResponseFactory.DataFailure<QueueDebugInfoResponse>(ApiExceptionTranslator.ToUserMessage(ex)));
             }
         }
 
@@ -835,7 +836,7 @@ namespace sql.Controllers
             catch (Exception e)
             {
                 _logger.LogError(e, "取得目前使用者預約資料時發生錯誤");
-                return Json(ApiResponseFactory.DataFailure<UserReservationsResponse>(e.Message));
+                return Json(ApiResponseFactory.DataFailure<UserReservationsResponse>(ApiExceptionTranslator.ToUserMessage(e)));
             }
         }
 
@@ -871,7 +872,8 @@ namespace sql.Controllers
             catch (Exception e)
             {
                 _logger.LogError(e, "測試預約資料格式時發生錯誤");
-                return Json(ApiResponseFactory.Error(e.Message, e.StackTrace));
+                // 不回傳 StackTrace：堆疊內容會暴露程式路徑與內部結構，細節已寫進上面的 log。
+                return Json(ApiResponseFactory.Error(ApiExceptionTranslator.ToUserMessage(e)));
             }
         }
 

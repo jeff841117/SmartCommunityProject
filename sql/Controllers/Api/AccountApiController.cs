@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using sql.Models;
 using sql.Services;
 
@@ -18,6 +19,7 @@ namespace sql.Controllers.Api
         }
 
         [HttpPost("login")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]   // 與頁面版登入共用同一個限流政策
         public IActionResult Login([FromBody] ApiLoginRequest request)
         {
             if (!ModelState.IsValid)
@@ -76,6 +78,7 @@ namespace sql.Controllers.Api
         }
 
         [HttpPost("forgot-password/request-code")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public IActionResult RequestPasswordResetCode([FromBody] ApiForgotPasswordRequest request)
         {
             if (!ModelState.IsValid)
@@ -89,10 +92,13 @@ namespace sql.Controllers.Api
                 return BadRequest(ApiResponseFactory.OperationFailure(result.Message));
             }
 
-            return Ok(ApiResponseFactory.DataSuccess(result, result.Message));
+            // 只回傳訊息，不回傳 result 本身：
+            // result 裡的 ExpiredAt 只有帳號存在時才有值，DebugCode 是驗證碼，兩者都會洩漏資訊。
+            return Ok(ApiResponseFactory.OperationSuccess(result.Message));
         }
 
         [HttpPost("forgot-password/reset")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public IActionResult ResetPassword([FromBody] ApiResetPasswordRequest request)
         {
             if (!ModelState.IsValid)
