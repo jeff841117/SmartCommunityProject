@@ -6,7 +6,7 @@
 
 截至目前為止：
 
-- 專案內沒有正式的 `xUnit` / `NUnit` 測試專案
+- 已有 `xUnit` 整合測試專案 `tests/sql.Tests`，涵蓋預約與排隊的並行規則（見下方 1-1）
 - `.github/workflows` 目前沒有 CI 測試流程
 - 專案目錄中存在多份 smoke test log
 
@@ -17,14 +17,51 @@
 - `sql/observer_smoketest.log`
 - `sql/future-planning-smoke-stdout.log`
 
+## 1-1. 自動化整合測試（tests/sql.Tests）
+
+驗證預約與排隊在「同時操作」時不會超賣、不會重複補位，以及帳號查詢不會反覆修改資料表結構。
+
+> ⚠️ 這些測試會**清空預約與排隊資料表**，只能連到名稱以 `_tests` 結尾的專用測試資料庫。
+> 連到其他資料庫（例如真實資料所在的 `sql_db_test`）時，測試會直接拒絕執行。
+
+第一次使用先建立測試資料庫（從 `sql_db_test` 複製 schema，COPY_ONLY 備份不影響原資料庫）：
+
+```powershell
+# 以 sql_db_test 的 COPY_ONLY 備份還原成 sql_db_phase1_tests，檔案放在專案根目錄的 .testdb（不進版控）
+powershell -ExecutionPolicy Bypass -File tests\setup-test-database.ps1
+```
+
+執行測試：
+
+```powershell
+dotnet test tests/sql.Tests
+```
+
+要改連其他測試資料庫時，設定環境變數 `SQL_TEST_CONNECTION`。
+
+目前的測試：
+| 測試 | 驗證內容 |
+|---|---|
+| 二十人同時搶一個名額 | 只有 1 人開始使用，其餘 19 人排隊且順位不重複 |
+| 同一人連點十次 | 最多只留下 1 筆紀錄 |
+| 同時觸發十次補位 | 空出 1 個名額只會補上 1 人 |
+| 查詢帳號多次 | 不會對 member 表執行 ALTER TABLE |
+
+網站本身也可以改連測試資料庫做手動驗證（不動到真實資料）：
+
+```powershell
+$env:ConnectionStrings__Default = "Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=sql_db_phase1_tests;Integrated Security=True;Encrypt=False;TrustServerCertificate=True;"
+dotnet run --project sql
+```
+
 ## 2. 代表什麼意思
 
-這表示專案目前有做過一些功能驗證與冒煙測試，但還沒有整理成標準化、自動化的測試專案。
+這表示專案的核心並行規則已有自動化整合測試保護，其餘功能（登入、權限、API）目前仍以手動與冒煙測試為主。
 
 簡單講：
 
-- 有測過
-- 但還沒形成成熟的測試架構
+- 預約與排隊的並行規則：有自動化測試
+- 其他功能：有測過，但還沒形成完整的自動化測試架構
 
 ## 3. 目前最適合的測試分類
 
@@ -86,7 +123,7 @@ dotnet run
 
 建議說法：
 
-目前這份專案還沒有完整的自動化測試專案，例如 xUnit 或整合測試框架。不過我有看到並整理過多份 smoke test log，也能說明這些功能曾被驗證過。若要往正式工程化再走一步，我會優先把預約、排隊、登入與權限這些核心規則補成可重複執行的單元測試與整合測試。
+預約與排隊最容易出錯的地方是「同時操作」，所以我先補了 xUnit 整合測試，直接對獨立的測試資料庫發出並行請求：例如 20 人同時搶 1 個名額，修正前會有 18 人同時開始使用，加上設備鎖之後只會有 1 人。登入、權限與 API 層目前仍以手動與 smoke test 驗證為主，下一步會補上這些部分的自動化測試與 CI。
 
 ## 6. 下一步最值得補的測試
 

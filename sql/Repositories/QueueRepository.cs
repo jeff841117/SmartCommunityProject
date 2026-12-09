@@ -42,6 +42,12 @@ namespace sql.Repositories
                     return;
                 }
 
+                // 取消、結束使用、背景服務、到點流轉都可能同時觸發補位。
+                // 沒有鎖時，多個請求會同時讀到同一位排隊者，重複補位而超出名額
+                // （並行測試實測：空出 1 個名額、同時觸發 10 次，會補上 9 人）。
+                // 和建立預約共用同一把設備鎖，所以「新預約」和「補位」也不會互搶名額。
+                using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId);
+
                 using var connection = _dbManager.CreateConnection();
                 connection.Open();
 
@@ -62,7 +68,8 @@ namespace sql.Repositories
 
                         if (nextInQueue.ReservationId.HasValue && nextInQueue.ReservationId.Value > 0)
                         {
-                            PromoteQueuedReservationToInProgress(connection, nextInQueue.ReservationId.Value, taiwanTime);
+                            // 原本那筆預約如果已被取消，更新會影響 0 筆：這時不算補位成功，名額留給下一位。
+                            promoted = PromoteQueuedReservationToInProgress(connection, nextInQueue.ReservationId.Value, taiwanTime);
                         }
                         else
                         {
@@ -76,10 +83,13 @@ namespace sql.Repositories
                             };
 
                             InsertReservation(connection, reservation);
+                            promoted = true;
                         }
 
-                        currentUsers++;
-                        promoted = true;
+                        if (promoted)
+                        {
+                            currentUsers++;
+                        }
                     }
 
                     MarkQueueEntryConverted(connection, nextInQueue.Id);
@@ -96,6 +106,11 @@ namespace sql.Repositories
                         NotifyUserPromotedFromQueue(nextInQueue.UserId, equipment.equipmentName);
                     }
                 }
+            }
+            catch (EquipmentBusyException)
+            {
+                // 等不到鎖代表另一個請求正在處理同一台設備的補位，它會把該補的人補上，這次直接略過即可。
+                Console.WriteLine($"設備 {equipmentId} 正由其他請求處理排隊，略過本次補位");
             }
             catch (Exception ex)
             {
@@ -163,6 +178,12 @@ namespace sql.Repositories
                 return false;
             }
 
+            // 取消排隊要和補位共用設備鎖：
+            // 否則補位流程可能已經讀到這位排隊者，取消後仍替他建立一筆使用中預約；
+            // 重算順位也可能和新加入排隊的「COUNT + 1」撞號。
+            // 後面的 DELETE 帶著 Id 條件，若等鎖期間已被補位移除，會影響 0 筆並回傳 false。
+            using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId.Value);
+
             using var deleteCmd = new SqlCommand(
                 "DELETE FROM WaitingQueue WHERE Id = @Id AND UserId = @UserId",
                 connection);
@@ -229,6 +250,9 @@ namespace sql.Repositories
             {
                 return false;
             }
+
+            // 管理者取消排隊同樣要和補位共用設備鎖，理由同 CancelQueue。
+            using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId.Value);
 
             using var deleteCmd = new SqlCommand(
                 "DELETE FROM WaitingQueue WHERE Id = @Id",
@@ -372,19 +396,21 @@ namespace sql.Repositories
 
         // 預約到點轉排隊後，輪到這筆資料時不要新增新預約，
         // 而是把原本那筆 Reservation 接續改成使用中。
-        private static void PromoteQueuedReservationToInProgress(SqlConnection connection, int reservationId, DateTime taiwanTime)
+        // 只有「仍在排隊中（Waiting）」的預約才轉成使用中；回傳是否真的有更新。
+        private static bool PromoteQueuedReservationToInProgress(SqlConnection connection, int reservationId, DateTime taiwanTime)
         {
             using var cmd = new SqlCommand(@"
                 UPDATE Reservations
                 SET Status = @Status,
                     StartTime = @StartTime,
                     ActualStartTime = @ActualStartTime
-                WHERE Id = @Id", connection);
+                WHERE Id = @Id AND Status = @WaitingStatus", connection);
             cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
             cmd.Parameters.AddWithValue("@StartTime", taiwanTime);
             cmd.Parameters.AddWithValue("@ActualStartTime", taiwanTime);
             cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.ExecuteNonQuery();
+            cmd.Parameters.AddWithValue("@WaitingStatus", (int)ReservationStatus.Waiting);
+            return cmd.ExecuteNonQuery() > 0;
         }
 
         private static void MarkQueueEntryConverted(SqlConnection connection, int queueId)
@@ -428,14 +454,19 @@ namespace sql.Repositories
 
             foreach (var reservation in expiredReservations)
             {
+                // 只把「仍是使用中」的紀錄改成已完成，避免覆蓋使用者剛取消或已結束的紀錄。
                 using var updateCmd = new SqlCommand(@"
                     UPDATE Reservations
                     SET Status = @CompletedStatus, EndTime = @EndTime
-                    WHERE Id = @Id", connection);
+                    WHERE Id = @Id AND Status = @InProgressStatus", connection);
                 updateCmd.Parameters.AddWithValue("@CompletedStatus", (int)ReservationStatus.Completed);
+                updateCmd.Parameters.AddWithValue("@InProgressStatus", (int)ReservationStatus.InProgress);
                 updateCmd.Parameters.AddWithValue("@EndTime", RepositorySqlHelper.GetTaiwanTime());
                 updateCmd.Parameters.AddWithValue("@Id", reservation.Id);
-                updateCmd.ExecuteNonQuery();
+                if (updateCmd.ExecuteNonQuery() == 0)
+                {
+                    continue;
+                }
 
                 _equipmentStateNotifier.Notify(reservation.EquipmentId);
             }

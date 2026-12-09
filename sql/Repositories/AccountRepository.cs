@@ -262,18 +262,44 @@ namespace sql.Repositories
             }
         }
 
+        // member 表的欄位檢查只需要在網站啟動後做一次。
+        // 舊寫法每次登入、查帳號都會跑一遍，其中密碼欄位的判斷還寫錯（見下方），
+        // 結果每次都執行 ALTER TABLE，對 member 表加結構鎖，拖慢所有帳號操作。
+        // 之後若改用正式的 migration 腳本管理 schema，可以把這整段移除。
+        private static volatile bool _memberSchemaEnsured;
+        private static readonly object MemberSchemaLock = new();
+
         private static void EnsureMemberSchema(SqlConnection connection)
         {
-            EnsurePasswordColumnCapacity(connection);
-            EnsureRoleColumn(connection);
-            EnsureStatusColumn(connection);
+            if (_memberSchemaEnsured)
+            {
+                return;
+            }
+
+            lock (MemberSchemaLock)
+            {
+                if (_memberSchemaEnsured)
+                {
+                    return;
+                }
+
+                EnsurePasswordColumnCapacity(connection);
+                EnsureRoleColumn(connection);
+                EnsureStatusColumn(connection);
+                _memberSchemaEnsured = true;
+            }
         }
 
         private static void EnsurePasswordColumnCapacity(SqlConnection connection)
         {
             using var checkCommand = new SqlCommand("SELECT COL_LENGTH('member', 'password')", connection);
             var currentLength = checkCommand.ExecuteScalar();
-            if (currentLength is int length && length >= PasswordColumnMinLength * 2)
+
+            // COL_LENGTH 回傳的是 smallint，C# 收到的是 short，不是 int。
+            // 舊寫法用 `is int` 判斷永遠不成立，所以每次都會執行 ALTER TABLE。
+            // 這裡改用 Convert.ToInt32，不管回傳 short 或 int 都能正確比較；欄位不存在時回傳 DBNull。
+            if (currentLength != null && currentLength != DBNull.Value
+                && Convert.ToInt32(currentLength) >= PasswordColumnMinLength * 2)
             {
                 return;
             }

@@ -8,3 +8,6 @@ test-*.log
 
 # 寄信與資料庫私密設定僅保留本機，包含建置與發佈目錄內的副本。
 **/appsettings.LocalSecrets.json
+
+# 本機整合測試用資料庫檔案與測試帳號（不進版控）
+.testdb/
