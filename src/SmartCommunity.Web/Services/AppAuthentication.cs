@@ -100,12 +100,10 @@ namespace sql.Services
         }
 
         // 帳號狀態改變後呼叫，讓下一個請求重新查資料庫，不用等快取過期。
-        public static void ForgetCachedAuthState(IMemoryCache cache, int userId)
-        {
-            cache.Remove(CacheKey(userId));
-        }
+        // 快取鍵定義在帳號模組的 AuthStateCache，帳號模組改密碼、停用時也會直接用它清快取。
+        public static void ForgetCachedAuthState(IMemoryCache cache, int userId) => AuthStateCache.Forget(cache, userId);
 
-        private static string CacheKey(int userId) => "auth-state:" + userId;
+        private static string CacheKey(int userId) => AuthStateCache.Key(userId);
 
         private static async Task ValidatePrincipalAsync(CookieValidatePrincipalContext context)
         {

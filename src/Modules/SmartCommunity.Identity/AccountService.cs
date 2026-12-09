@@ -2,17 +2,15 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
-using sql.Models;
-using sql.Repositories;
 using System.Security.Cryptography;
 
-namespace sql.Services
+namespace SmartCommunity.Identity
 {
     public class AccountService
     {
         private readonly AccountRepository _accountRepository;                              //注入帳號資料存取層，負責讀寫會員帳號相關資料
         private readonly PasswordResetEmailBridge _passwordResetEmailBridge;                //注入密碼重設寄信橋接服務，負責串接寄送重設郵件流程
-        private readonly IWebHostEnvironment _environment;                                  //注入網站執行環境資訊，用來判斷目前是開發、測試或正式環境
+        private readonly IHostEnvironment _environment;                                     //注入網站執行環境資訊，用來判斷目前是開發、測試或正式環境
         private readonly PasswordResetEmailOptions _passwordResetEmailOptions;              //注入密碼重設寄信設定，集中管理寄信相關參數
         private readonly IMemoryCache _memoryCache;                                         //記錄每個電子郵箱的驗證碼錯誤次數
         private readonly ILogger<AccountService> _logger;                                   //例外細節只寫進 log，不回給使用者
@@ -40,7 +38,7 @@ namespace sql.Services
         public AccountService(
             AccountRepository accountRepository,                                            //接收帳號資料存取層實例，供服務內部操作帳號資料
             PasswordResetEmailBridge passwordResetEmailBridge,                              //接收密碼重設寄信橋接服務實例，供後續發送重設郵件
-            IWebHostEnvironment environment,                                                //接收網站執行環境資訊，供流程判斷環境用途
+            IHostEnvironment environment,                                                   //接收網站執行環境資訊，供流程判斷環境用途
             IOptions<PasswordResetEmailOptions> passwordResetEmailOptions,                  //接收設定綁定後的密碼重設寄信選項
             IMemoryCache memoryCache,
             ILogger<AccountService> logger,
@@ -331,7 +329,7 @@ namespace sql.Services
                 var hashedPassword = PasswordHashHelper.HashPassword(passwordHolder, newPassword);
 
                 _accountRepository.UpdatePasswordByUserId(resetCode.UserId, hashedPassword);
-                AppAuthentication.ForgetCachedAuthState(_memoryCache, resetCode.UserId);   // 舊登入立刻失效，不等快取過期
+                AuthStateCache.Forget(_memoryCache, resetCode.UserId);   // 舊登入立刻失效，不等快取過期
                 _accountRepository.MarkPasswordResetCodeAsVerified(resetCode.Id);
                 _accountRepository.CancelActivePasswordResetCodes(resetCode.UserId, email);
                 _memoryCache.Remove(attemptKey);
@@ -380,7 +378,7 @@ namespace sql.Services
                 }
 
                 _accountRepository.UpdateAccount(user);
-                AppAuthentication.ForgetCachedAuthState(_memoryCache, user.id);             // 有改密碼時舊登入立刻失效
+                AuthStateCache.Forget(_memoryCache, user.id);             // 有改密碼時舊登入立刻失效
                 return new ApiDetailedOperationResponse
                 {
                     Success = true,
@@ -417,7 +415,7 @@ namespace sql.Services
             try
             {
                 _accountRepository.ToggleAccountStatus(id, isActive);
-                AppAuthentication.ForgetCachedAuthState(_memoryCache, id);                  // 停用後對方的登入立刻失效
+                AuthStateCache.Forget(_memoryCache, id);                  // 停用後對方的登入立刻失效
                 return new ApiOperationResponse
                 {
                     Success = true,

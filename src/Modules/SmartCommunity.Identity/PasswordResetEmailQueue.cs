@@ -1,8 +1,6 @@
-﻿using sql.Models;
-using sql.Repositories;
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 
-namespace sql.Services
+namespace SmartCommunity.Identity
 {
     // PasswordResetEmailQueue：忘記密碼的寄信工作佇列（整個網站共用一份）。
     //

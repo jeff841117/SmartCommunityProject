@@ -3,9 +3,9 @@
     ViewData["Title"] = "帳戶管理";
     Layout = "";
     var accounts = Model.QueryResult.Items;
-    var searchFieldOptions = sql.Models.AccountManagementOptions.GetSearchFieldOptions();
-    var roleOptions = sql.Models.AccountManagementOptions.GetRoleOptions();
-    var statusOptions = sql.Models.AccountManagementOptions.GetStatusOptions();
+    var searchFieldOptions = AccountManagementOptions.GetSearchFieldOptions();
+    var roleOptions = AccountManagementOptions.GetRoleOptions();
+    var statusOptions = AccountManagementOptions.GetStatusOptions();
 }
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -206,9 +206,9 @@
                                                     <span class="phone-text">@user.phone</span>
                                                     <input type="tel" class="form-control form-control-sm phone-input" value="@user.phone" placeholder="手機號碼" style="display:none;">
                                                 </td>
-                                                <td>@sql.Models.AccountDisplayHelper.GetRoleText(user.role)</td>
+                                                <td>@AccountDisplayHelper.GetRoleText(user.role)</td>
                                                 <td>
-                                                    <span class="status-badge @(user.isActive ? "text-bg-success" : "text-bg-secondary")">@sql.Models.AccountDisplayHelper.GetStatusText(user.isActive)</span>
+                                                    <span class="status-badge @(user.isActive ? "text-bg-success" : "text-bg-secondary")">@AccountDisplayHelper.GetStatusText(user.isActive)</span>
                                                 </td>
                                                 <td>
                                                     <div class="d-flex flex-wrap gap-2">

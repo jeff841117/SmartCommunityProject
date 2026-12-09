@@ -1,4 +1,4 @@
-﻿namespace sql.Models
+﻿namespace SmartCommunity.Identity
 {
 #pragma warning disable CS8981
     public class account

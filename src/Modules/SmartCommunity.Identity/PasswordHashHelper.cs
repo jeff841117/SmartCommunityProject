@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Identity;
-using sql.Models;
 
-namespace sql.Services
+namespace SmartCommunity.Identity
 {
     public static class PasswordHashHelper
     {

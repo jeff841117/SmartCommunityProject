@@ -24,6 +24,8 @@
     <Using Include="SmartCommunity.SharedKernel.Data" />
     <Using Include="SmartCommunity.SharedKernel.Time" />
     <Using Include="SmartCommunity.SharedKernel.Users" />
+    <!-- 各業務模組 -->
+    <Using Include="SmartCommunity.Identity" />
   </ItemGroup>
 
   <ItemGroup>

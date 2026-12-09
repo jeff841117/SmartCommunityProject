@@ -1,21 +1,20 @@
 using Microsoft.Extensions.Options;
-using sql.Models;
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace sql.Services
+namespace SmartCommunity.Identity
 {
     // PasswordResetEmailBridge 負責把 C# 的忘記密碼流程接到 Python 寄信腳本。
     // 如果 Python / SMTP 有問題，這裡會回退到測試記錄檔，避免整個忘記密碼流程直接中斷。
     public class PasswordResetEmailBridge
     {
-        private readonly IWebHostEnvironment _environment;
+        private readonly IHostEnvironment _environment;   // 只用到 ContentRootPath 與環境名稱，用一般主機介面即可，不綁定網站
         private readonly PasswordResetEmailOptions _options;
 
         private readonly TaiwanClock _clock;
 
         public PasswordResetEmailBridge(
-            IWebHostEnvironment environment,
+            IHostEnvironment environment,
             IOptions<PasswordResetEmailOptions> options,
             TaiwanClock? clock = null)
         {
