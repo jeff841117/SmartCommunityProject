@@ -134,6 +134,25 @@ namespace sql.Repositories
             command.ExecuteNonQuery();
         }
 
+        // 只作廢「某一組」驗證碼（背景寄信失敗時使用）。
+        // 不用 CancelActivePasswordResetCodes 的原因：使用者可能在寄信期間又申請了新的一組，
+        // 那組新的不應該因為舊信寄失敗而被一起作廢。
+        public void CancelPasswordResetCode(int userId, string code)
+        {
+            using var connection = _dbManager.CreateConnection();
+            EnsureConnectionOpen(connection);
+
+            using var command = new SqlCommand(@"
+                UPDATE PasswordResetCodes
+                SET Status = 4
+                WHERE UserId = @userId
+                  AND Code = @code
+                  AND Status = 1", connection);
+            command.Parameters.AddWithValue("@userId", userId);
+            command.Parameters.AddWithValue("@code", code);
+            command.ExecuteNonQuery();
+        }
+
         public void CreatePasswordResetCode(PasswordResetCodeRecord resetCode)
         {
             using var connection = _dbManager.CreateConnection();

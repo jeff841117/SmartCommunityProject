@@ -16,6 +16,7 @@ namespace sql.Services
         private readonly PasswordResetEmailOptions _passwordResetEmailOptions;              //注入密碼重設寄信設定，集中管理寄信相關參數
         private readonly IMemoryCache _memoryCache;                                         //記錄每個電子郵箱的驗證碼錯誤次數
         private readonly ILogger<AccountService> _logger;                                   //例外細節只寫進 log，不回給使用者
+        private readonly PasswordResetEmailQueue _passwordResetEmailQueue;                  //正式環境把寄信交給背景處理，回應時間不會因帳號存不存在而不同
 
         // 忘記密碼申請不論帳號存不存在、是否停用，都回這同一句。
         // 原因：如果訊息不同，攻擊者就能用這個頁面確認某個 email 有沒有註冊。
@@ -26,6 +27,12 @@ namespace sql.Services
         // 錯滿次數後，該帳號目前有效的驗證碼會全部作廢，必須重新申請。
         // 這份計數存在記憶體，網站重啟會歸零；若之後改成多台主機，需改存資料庫或分散式快取。
         public const int MaxPasswordResetAttempts = 5;
+
+        // 驗證碼錯誤、錯誤次數用完，一律回這同一句，不顯示剩餘次數。
+        // 原因：剩餘次數或「次數過多」的提示，會因為帳號存不存在而出現差異
+        // （例如在 email 前加空白，資料庫查不到帳號，計數卻記在另一個鍵上），攻擊者就能藉此判斷帳號是否存在。
+        // 固定訊息讓回應不帶任何可比較的資訊；真正的使用者只要重新申請驗證碼即可。
+        private const string PasswordResetCodeFailedMessage = "驗證碼錯誤或已失效，請確認後再試，或重新申請驗證碼。";
         private static readonly TimeSpan PasswordResetAttemptWindow = TimeSpan.FromMinutes(15);
 
         public AccountService(
@@ -34,7 +41,8 @@ namespace sql.Services
             IWebHostEnvironment environment,                                                //接收網站執行環境資訊，供流程判斷環境用途
             IOptions<PasswordResetEmailOptions> passwordResetEmailOptions,                  //接收設定綁定後的密碼重設寄信選項
             IMemoryCache memoryCache,
-            ILogger<AccountService> logger)
+            ILogger<AccountService> logger,
+            PasswordResetEmailQueue passwordResetEmailQueue)
         {
             _accountRepository = accountRepository;                                         //把注入的帳號資料存取層保存到欄位，供其他方法重複使用
             _passwordResetEmailBridge = passwordResetEmailBridge;                           //把注入的寄信橋接服務保存到欄位，供密碼重設流程使用
@@ -42,6 +50,7 @@ namespace sql.Services
             _passwordResetEmailOptions = passwordResetEmailOptions.Value;                   //取出實際的寄信設定內容並保存，後續可直接讀取各項配置值
             _memoryCache = memoryCache;
             _logger = logger;
+            _passwordResetEmailQueue = passwordResetEmailQueue;
         }
 
         public List<account> GetAllAccounts()                                               //取得全部帳號資料，通常用於後台管理或資料查詢
@@ -133,8 +142,13 @@ namespace sql.Services
                     };
                 }
 
+                // 之後的寄信、驗證碼紀錄一律使用資料庫裡的 email，不用使用者輸入的字串：
+                // 資料庫比對不分大小寫、也不分全形半形，輸入「ａbc@x.com」也會查到 abc@x.com 這個帳號，
+                // 用輸入值寄信會寄到一個不存在的全形地址。
+                email = user.email;
+
                 // 重新申請驗證碼時，錯誤次數歸零。
-                _memoryCache.Remove(GetPasswordResetAttemptKey(email));
+                _memoryCache.Remove(GetPasswordResetAttemptKey(user.id));
 
                 var verificationCode = GenerateSixDigitCode();                              //產生一組六位數驗證碼，供本次密碼重設流程使用
                 var expiredAt = DateTime.Now.AddMinutes(10);                                //設定驗證碼有效期限為現在起十分鐘內，避免驗證碼長時間可用
@@ -149,14 +163,31 @@ namespace sql.Services
                     Status = 1                                                              //標記這組驗證碼目前為啟用中狀態
                 });
 
-                var emailResult = _passwordResetEmailBridge.SendResetCodeEmail(new PasswordResetEmailRequest
+                var emailRequest = new PasswordResetEmailRequest
                 {
                     UserId = user.id,
                     Email = email,
                     UserName = user.userName,
                     VerificationCode = verificationCode,
                     ExpiredAt = expiredAt
-                });
+                };
+
+                if (!_environment.IsDevelopment())
+                {
+                    // 正式環境：寄信交給背景處理，馬上回傳統一訊息。
+                    // 原因：寄信要等 Python / SMTP 數秒，若在這裡等，「帳號存在」的回應會明顯比「帳號不存在」慢，
+                    // 攻擊者量回應時間就能判斷 email 有沒有註冊；寄信失敗時回不同結果也一樣會洩漏。
+                    // 寄信失敗的處理（作廢驗證碼、寫 log）在 PasswordResetEmailWorker 裡。
+                    _passwordResetEmailQueue.Enqueue(emailRequest);
+                    return new ForgotPasswordRequestResult
+                    {
+                        Success = true,
+                        Message = PasswordResetRequestedMessage
+                    };
+                }
+
+                // 開發環境：維持同步寄信，寄信備援時可以把驗證碼顯示在畫面上，方便本機測試。
+                var emailResult = _passwordResetEmailBridge.SendResetCodeEmail(emailRequest);
 
                 if (!emailResult.Success)
                 {
@@ -205,14 +236,19 @@ namespace sql.Services
 
             try
             {
-                var attemptKey = GetPasswordResetAttemptKey(email);
+                // 錯誤次數以「帳號」為單位計算，不是以輸入的 email 字串：
+                // 資料庫比對 email 時不分大小寫、全形半形，若用字串計算，把任一字母換成全形就多出一組 5 次額度。
+                // 查不到帳號時，改用「正規化後的 email」各自計數，讓不存在的帳號和存在的帳號表現完全一樣
+                // （同樣錯 5 次才鎖、剩餘次數一樣），否則從錯誤訊息的差異就能判斷帳號是否存在。
+                var accountForAttempts = _accountRepository.GetAccountByEmail(email);
+                var attemptKey = GetPasswordResetAttemptKey(accountForAttempts?.id, email);
                 var failedAttempts = _memoryCache.Get<int?>(attemptKey) ?? 0;
                 if (failedAttempts >= MaxPasswordResetAttempts)
                 {
                     return new ResetPasswordResult
                     {
                         Success = false,
-                        Message = "驗證碼錯誤次數過多，請重新申請驗證碼。"
+                        Message = PasswordResetCodeFailedMessage
                     };
                 }
 
@@ -225,23 +261,22 @@ namespace sql.Services
                     if (failedAttempts >= MaxPasswordResetAttempts)
                     {
                         // 錯滿次數：把這個帳號目前有效的驗證碼全部作廢，猜對也沒用了。
-                        var user = _accountRepository.GetAccountByEmail(email);
-                        if (user != null)
+                        if (accountForAttempts != null)
                         {
-                            _accountRepository.CancelActivePasswordResetCodes(user.id, email);
+                            _accountRepository.CancelActivePasswordResetCodes(accountForAttempts.id, accountForAttempts.email);
                         }
 
                         return new ResetPasswordResult
                         {
                             Success = false,
-                            Message = "驗證碼錯誤次數過多，請重新申請驗證碼。"
+                            Message = PasswordResetCodeFailedMessage
                         };
                     }
 
                     return new ResetPasswordResult
                     {
                         Success = false,
-                        Message = $"驗證碼錯誤，還可以再試 {MaxPasswordResetAttempts - failedAttempts} 次。"
+                        Message = PasswordResetCodeFailedMessage
                     };
                 }
 
@@ -307,10 +342,21 @@ namespace sql.Services
             }
         }
 
-        // 錯誤次數以「小寫後的 email」為單位計算，避免換大小寫繞過次數限制。
-        private static string GetPasswordResetAttemptKey(string email)
+        // 錯誤次數的快取鍵（見 ResetPassword 的說明）。
+        // 帳號存在：以帳號 id 為單位。
+        // 帳號不存在：以正規化後的 email 為單位。NFKC 會把全形字元轉成半形，再轉小寫，
+        // 和資料庫「不分大小寫、不分全形半形」的比對方式盡量一致。
+        // 不可以讓所有不存在的 email 共用一個計數：先用假 email 把共用計數用完，
+        // 再用目標 email 試一次，回「次數過多」就代表帳號不存在，等於又能列舉帳號。
+        public static string GetPasswordResetAttemptKey(int? userId, string? email = null)
         {
-            return $"password-reset-attempts:{email.Trim().ToLowerInvariant()}";
+            if (userId.HasValue)
+            {
+                return $"password-reset-attempts:user:{userId.Value}";
+            }
+
+            var normalized = (email ?? string.Empty).Normalize(System.Text.NormalizationForm.FormKC).Trim().ToLowerInvariant();
+            return $"password-reset-attempts:email:{normalized}";
         }
 
         public ApiDetailedOperationResponse UpdateAccount(account user)

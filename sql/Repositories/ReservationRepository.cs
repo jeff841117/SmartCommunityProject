@@ -306,12 +306,17 @@ namespace sql.Repositories
 
             var currentStatus = (ReservationStatus)Convert.ToInt32(statusValue);
 
+            // UPDATE 加上「狀態仍是剛才讀到的狀態」：
+            // 讀取和更新之間，背景服務可能已把未來預約轉成使用中。沒有這個條件，
+            // 會把使用中的紀錄改成已取消，卻因為 currentStatus 是舊值而不觸發補位，人數算錯。
+            // 狀態已變時影響 0 筆、回傳 false，使用者重新整理後再取消即可。
             using var updateCmd = new SqlCommand(
-                "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id",
+                "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id AND Status = @CurrentStatus",
                 connection);
             updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Cancelled);
             updateCmd.Parameters.AddWithValue("@EndTime", DateTime.Now);
             updateCmd.Parameters.AddWithValue("@Id", reservationId);
+            updateCmd.Parameters.AddWithValue("@CurrentStatus", (int)currentStatus);
 
             var rowsAffected = updateCmd.ExecuteNonQuery();
             if (rowsAffected <= 0)
@@ -447,7 +452,12 @@ namespace sql.Repositories
                     CancelledAt = @CancelledAt,
                     CancelReason = @CancelReason,
                     CancelledByUserId = @CancelledByUserId
-                WHERE Id = @Id", connection);
+                WHERE Id = @Id
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
+            // 更新時再檢查一次狀態：讀取之後背景服務可能已把它轉成使用中，
+            // 這時不可以改成已取消，否則使用中人數少算、可能超賣。
+            updateCmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
+            updateCmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
             updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Cancelled);
             updateCmd.Parameters.AddWithValue("@CancelledAt", RepositorySqlHelper.GetTaiwanTime());
             updateCmd.Parameters.AddWithValue("@CancelReason", "管理者於後台取消未來預約");
