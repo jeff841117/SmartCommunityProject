@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
 
 namespace sql.Services
 {
@@ -14,30 +15,29 @@ namespace sql.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // 把 Session 中的欄位整理成一個比較好用的 CurrentUser 物件。
+        // 把認證 Cookie 裡的登入者資訊（Claims）整理成一個比較好用的 CurrentUser 物件。
         // 新手可以把它想成：把分散的資料組成一張完整的登入者資料卡。
+        // 資料來源是 AppAuthentication.SignInAsync 登入時寫入的 Claims；之後要多帶欄位，兩邊一起加。
         public CurrentUser GetCurrentUser()
         {
-            var httpContext = _httpContextAccessor.HttpContext;                     //先確認目前有 HttpContext，若沒有則視為匿名使用者
-            if (httpContext == null)
+            var principal = _httpContextAccessor.HttpContext?.User;
+            if (principal?.Identity?.IsAuthenticated != true)
             {
-                return CurrentUser.Anonymous;                                       //匿名使用者
+                return CurrentUser.Anonymous;                                       //沒有有效的認證 Cookie，視為匿名使用者
             }
 
-            var userId = httpContext.Session.GetInt32("UserId");                    //從 Session 讀取目前登入者的 UserId
-            var userName = httpContext.Session.GetString("UserName");               //從 Session 讀取目前登入者的 UserName
-            var userRole = httpContext.Session.GetString("UserRole") ?? "user";     //從 Session 取得使用者角色，若沒有設定則預設為一般 user
-
-            if (userId == null || string.IsNullOrEmpty(userName))                   //如果目前沒有 UserId，或使用者名稱是空的，代表尚未取得有效登入資訊
+            var userIdText = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+            var userName = principal.FindFirstValue(ClaimTypes.Name);
+            if (!int.TryParse(userIdText, out var userId) || string.IsNullOrEmpty(userName))
             {
-                return CurrentUser.Anonymous;                                       //回傳匿名使用者，避免後續流程誤判為已登入
+                return CurrentUser.Anonymous;                                       //資料不完整，不當成已登入，避免後續流程誤判
             }
-            //建立並回傳目前登入者的使用者資訊物件
+
             return new CurrentUser
             {
-                UserId = userId.Value,                                              //把 Session 內的 UserId 指定給 CurrentUser
-                UserName = userName,                                                //把 Session 內的使用者名稱指定給 CurrentUser
-                Role = userRole                                                     //把 Session 內的角色身分指定給 CurrentUser
+                UserId = userId,
+                UserName = userName,
+                Role = principal.FindFirstValue(ClaimTypes.Role) ?? "user"
             };
         }
 
@@ -63,7 +63,7 @@ namespace sql.Services
 
         // 把常用判斷包成屬性，避免每次都自己寫一長串 if。
         public bool IsAuthenticated => UserId.HasValue && !string.IsNullOrEmpty(UserName);  //只要 UserId 有值，且 UserName 不是空的，就視為已登入
-        public bool IsManager => Role == "manager" || Role == "admin";                      //如果角色是 manager 或 admin，就視為具備管理權限
+        public bool IsManager => sql.Models.AccountDisplayHelper.IsManagerRole(Role);        //角色是 manager 或 admin（不分大小寫）就視為管理者，和授權 Policy 同一套規則
 
         // 目前是過渡做法：
         // 雖然長期目標要改成會員主鍵，但舊資料仍以 UserName 當預約 / 排隊識別。

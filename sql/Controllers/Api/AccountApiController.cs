@@ -20,7 +20,7 @@ namespace sql.Controllers.Api
 
         [HttpPost("login")]
         [EnableRateLimiting(RateLimitPolicies.Auth)]   // 與頁面版登入共用同一個限流政策
-        public IActionResult Login([FromBody] ApiLoginRequest request)
+        public async Task<IActionResult> Login([FromBody] ApiLoginRequest request)
         {
             if (!ModelState.IsValid)
             {
@@ -34,9 +34,7 @@ namespace sql.Controllers.Api
             }
 
             var user = loginResult.User;
-            HttpContext.Session.SetInt32("UserId", user.id);
-            HttpContext.Session.SetString("UserName", user.userName);
-            HttpContext.Session.SetString("UserRole", user.role ?? "user");
+            await AppAuthentication.SignInAsync(HttpContext, user);       // 簽發新的認證 Cookie，和頁面版登入共用
 
             return Ok(ApiResponseFactory.DataSuccess(new CurrentUserResponse
             {
@@ -49,9 +47,9 @@ namespace sql.Controllers.Api
         }
 
         [HttpPost("logout")]
-        public IActionResult Logout()
+        public async Task<IActionResult> Logout()
         {
-            HttpContext.Session.Clear();
+            await AppAuthentication.SignOutAsync(HttpContext);
             return Ok(ApiResponseFactory.OperationSuccess("登出成功。"));
         }
 

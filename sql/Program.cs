@@ -126,13 +126,8 @@ if (!builder.Environment.IsDevelopment())                           //判斷目�
     });
 }
 
-// 啟用 Session，設定閒置 30 分鐘過期，並限制 Session Cookie 僅供伺服器端存取。  目前登入者的臨時身分卡。
-builder.Services.AddSession(options =>                              //註冊 Session 服務
-{
-    options.IdleTimeout = TimeSpan.FromMinutes(30);                 //使用者如果 30 分鐘沒有操作，Session 就會過期
-    options.Cookie.HttpOnly = true;                                 //前端 JavaScript 不能直接讀取這個 Cookie
-    options.Cookie.IsEssential = true;                              //標記為必要 Cookie，即使使用者未同意非必要 Cookie，也可使用
-});
+// 登入狀態改用 Cookie 認證（取代原本的 Session），權限用 [Authorize] Policy 宣告（見 Services/AppAuthentication.cs）。
+builder.Services.AddAppAuthentication(builder.Configuration, builder.Environment);
 
 var app = builder.Build();                                          // 根據前面註冊的服務與設定建立 WebApplication 實例
 
@@ -162,8 +157,8 @@ app.UseHttpsRedirection();  // 強制走 HTTPS
 app.UseStaticFiles();       // 讓網站可以直接提供 wwwroot 內的 CSS、JS、圖片等靜態檔
 app.UseRouting();           // 啟用路由解析
 app.UseRateLimiter();       // 限流必須放在 UseRouting 之後，才讀得到端點上的 [EnableRateLimiting]
+app.UseAuthentication();    // 讀取認證 Cookie，還原目前登入者（必須在 UseAuthorization 之前）
 app.UseAuthorization();     // 檢查你能不能進來 (權限檢查)
-app.UseSession();           // 啟用 Session，讓後續程式可以讀寫 HttpContext.Session
 
 app.UseSwagger();           //產生 Swagger JSON 文件
 app.UseSwaggerUI(options => 
@@ -179,3 +174,6 @@ app.MapControllerRoute(
     pattern: "{controller=Account}/{action=Login}/{id?}");  //預設進入 AccountController 的 Login
 
 app.Run();                  //啟動應用程式，開始接收請求
+
+// 讓整合測試（WebApplicationFactory<Program>）可以從測試專案啟動整個網站。
+public partial class Program { }

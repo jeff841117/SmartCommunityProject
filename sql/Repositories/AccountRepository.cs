@@ -195,7 +195,8 @@ namespace sql.Repositories
 
             using var command = new SqlCommand(@"
                 UPDATE member
-                SET password = @password
+                SET password = @password,
+                    authVersion = authVersion + 1   -- 改密碼後，其他裝置上的舊登入一律失效
                 WHERE id = @id", connection);
             command.Parameters.AddWithValue("@id", userId);
             command.Parameters.AddWithValue("@password", newPassword);
@@ -228,6 +229,7 @@ namespace sql.Repositories
                 ? @"
                     UPDATE member
                     SET password = @password,
+                        authVersion = authVersion + 1,   -- 改密碼後，舊登入一律失效
                         age = @age,
                         email = @email,
                         phone = @phone
@@ -255,6 +257,44 @@ namespace sql.Repositories
             }
         }
 
+        // 取得驗證登入 Cookie 需要的帳號狀態（是否啟用、角色、登入版本號）；帳號不存在回 null。
+        public MemberAuthState? GetAuthState(int id)
+        {
+            using var connection = _dbManager.CreateConnection();
+            EnsureConnectionOpen(connection);
+
+            using var command = new SqlCommand(@"
+                SELECT isActive, role, authVersion
+                FROM member
+                WHERE id = @id", connection);
+            command.Parameters.AddWithValue("@id", id);
+
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return null;
+            }
+
+            return new MemberAuthState(
+                IsActive: reader.IsDBNull(0) || reader.GetBoolean(0),
+                Role: reader.IsDBNull(1) ? "user" : reader.GetString(1),
+                AuthVersion: reader.GetInt32(2));
+        }
+
+        // 登入版本號 +1：讓這個帳號所有已發出的登入 Cookie 失效（登出時使用）。
+        public void IncrementAuthVersion(int id)
+        {
+            using var connection = _dbManager.CreateConnection();
+            EnsureConnectionOpen(connection);
+
+            using var command = new SqlCommand(@"
+                UPDATE member
+                SET authVersion = authVersion + 1
+                WHERE id = @id", connection);
+            command.Parameters.AddWithValue("@id", id);
+            command.ExecuteNonQuery();
+        }
+
         public void ToggleAccountStatus(int id, bool isActive)
         {
             using var connection = _dbManager.CreateConnection();
@@ -262,7 +302,8 @@ namespace sql.Repositories
 
             using var command = new SqlCommand(@"
                 UPDATE member
-                SET isActive = @isActive
+                SET isActive = @isActive,
+                    authVersion = authVersion + 1   -- 停用時讓對方已登入的 Cookie 立刻失效
                 WHERE id = @id", connection);
             command.Parameters.AddWithValue("@id", id);
             command.Parameters.AddWithValue("@isActive", isActive);
@@ -401,4 +442,7 @@ namespace sql.Repositories
             command.Parameters.AddWithValue("@isActive", user.isActive);
         }
     }
+
+    // 驗證登入 Cookie 用的帳號狀態快照。
+    public sealed record MemberAuthState(bool IsActive, string Role, int AuthVersion);
 }

@@ -321,6 +321,7 @@ namespace sql.Services
                 var hashedPassword = PasswordHashHelper.HashPassword(passwordHolder, newPassword);
 
                 _accountRepository.UpdatePasswordByUserId(resetCode.UserId, hashedPassword);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, resetCode.UserId);   // 舊登入立刻失效，不等快取過期
                 _accountRepository.MarkPasswordResetCodeAsVerified(resetCode.Id);
                 _accountRepository.CancelActivePasswordResetCodes(resetCode.UserId, email);
                 _memoryCache.Remove(attemptKey);
@@ -369,6 +370,7 @@ namespace sql.Services
                 }
 
                 _accountRepository.UpdateAccount(user);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, user.id);             // 有改密碼時舊登入立刻失效
                 return new ApiDetailedOperationResponse
                 {
                     Success = true,
@@ -405,6 +407,7 @@ namespace sql.Services
             try
             {
                 _accountRepository.ToggleAccountStatus(id, isActive);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, id);                  // 停用後對方的登入立刻失效
                 return new ApiOperationResponse
                 {
                     Success = true,

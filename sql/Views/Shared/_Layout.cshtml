@@ -37,10 +37,10 @@
                     <ul class="navbar-nav">
                         @try
                         {
-                            @if (Context.Session.GetString("UserName") != null)
+                            @if (User.Identity?.IsAuthenticated == true)
                             {
                                 <li class="nav-item">
-                                    <span class="nav-link text-dark">歡迎, @Context.Session.GetString("UserName")</span>
+                                    <span class="nav-link text-dark">歡迎, @User.Identity.Name</span>
                                 </li>
                                 <li class="nav-item">
                                     <a class="nav-link text-dark" href="/Account/Logout">登出</a>

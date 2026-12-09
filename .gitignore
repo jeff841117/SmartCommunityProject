@@ -10,3 +10,6 @@ sql/appsettings.LocalSecrets.json
 
 # 本機整合測試用資料庫檔案與測試帳號（不進版控）
 .testdb/
+
+# 網站執行時產生的 DataProtection 加密金鑰與執行資料（敏感，不進版控）
+App_Data/

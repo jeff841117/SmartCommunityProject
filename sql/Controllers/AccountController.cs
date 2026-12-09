@@ -38,7 +38,7 @@ namespace sql.Controllers
 
         [HttpPost]                                                          //HttpPost標記 Login 方法是處理表單送出的 POST 請求
         [EnableRateLimiting(RateLimitPolicies.Auth)]                        //同一個 IP 每分鐘最多嘗試 10 次，防止暴力猜密碼
-        public IActionResult Login(LoginFormViewModel form)                 //處理使用者送出的LoginFormViewModel登入資料
+        public async Task<IActionResult> Login(LoginFormViewModel form)     //處理使用者送出的LoginFormViewModel登入資料
         {
             if (!ModelState.IsValid)                                        //其中任何一個欄位不符合上述規格，ModelState.IsValid 就會變成 false
             {
@@ -53,10 +53,8 @@ namespace sql.Controllers
                 return View(form);                                          //回到登入頁，讓使用者重新輸入
             }
 
-            var user = loginResult.User;                                    //取得驗證成功後的使用者資料，方便後續寫入 Session
-            HttpContext.Session.SetInt32("UserId", user.id);                //把登入者的 UserId 存進 Session，供後續辨識目前登入者
-            HttpContext.Session.SetString("UserName", user.userName);       //把登入者的使用者名稱存進 Session，供頁面或邏輯使用
-            HttpContext.Session.SetString("UserRole", user.role ?? "user"); //把登入者角色存進 Session；若角色為空，預設當成一般 user
+            var user = loginResult.User;                                    //取得驗證成功後的使用者資料
+            await AppAuthentication.SignInAsync(HttpContext, user);         //簽發新的認證 Cookie（內含帳號 id、名稱、角色），每次登入都是新的一張
 
             if (AccountDisplayHelper.IsManagerRole(user.role))              //如果登入者角色屬於管理者，導向管理用首頁
             {
@@ -66,9 +64,9 @@ namespace sql.Controllers
             return RedirectToAction("Reservation", "Equipment");            //一般使用者登入成功後，導向設備預約頁面
         }
 
-        public IActionResult Logout()                                       //處理使用者登出，清除目前登入狀態後回到登入頁
+        public async Task<IActionResult> Logout()                           //處理使用者登出，清除目前登入狀態後回到登入頁
         {
-            HttpContext.Session.Clear();                                    //清空 Session 內所有登入相關資料，讓目前使用者登出
+            await AppAuthentication.SignOutAsync(HttpContext);              //刪除認證 Cookie，讓目前使用者登出
             return RedirectToAction("Login");                               //登出完成後，導回登入頁面
         }
 
