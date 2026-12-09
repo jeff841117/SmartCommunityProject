@@ -138,12 +138,9 @@ namespace sql.Controllers
 
         public IActionResult addAccount()
         {
-            var accessRedirect = EnsureManagerRedirect();
-            if (accessRedirect != null)
-            {
-                return accessRedirect;
-            }
-
+            // 前台註冊頁需要允許未登入使用者進入，否則從登入頁點「註冊新帳號」
+            // 會被基底權限檢查重新導回登入頁，看起來像按鈕沒有反應。
+            // 註冊建立的帳號角色固定是 user（見下方 POST），不會因此取得管理權限。
             return View(new AddAccountFormViewModel());
         }
 
@@ -185,12 +182,7 @@ namespace sql.Controllers
         [HttpPost]
         public IActionResult addAccount(AddAccountFormViewModel form)
         {
-            var accessRedirect = EnsureManagerRedirect();
-            if (accessRedirect != null)
-            {
-                return accessRedirect;
-            }
-
+            // 公開註冊：不檢查登入身分；表單仍受全站 CSRF 驗證保護。
             if (!ModelState.IsValid)
             {
                 form.ErrorMessage = "請確認表單欄位是否填寫正確";

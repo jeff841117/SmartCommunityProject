@@ -15,6 +15,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 忘記密碼寄信腳本需要跟著發佈輸出（PasswordResetEmailBridge 會到 Tools 資料夾找它），
+         少了這段時 dotnet publish 不會複製 .py 檔，正式站就寄不出驗證碼信。 -->
+    <Content Include="Tools\password_reset_email_sender.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 資料庫 migration 腳本嵌入程式內，發佈時不用另外複製 .sql 檔（見 Database/DatabaseMigrator.cs）。 -->
     <EmbeddedResource Include="Database\Migrations\*.sql" />
   </ItemGroup>

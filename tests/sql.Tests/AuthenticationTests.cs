@@ -255,6 +255,65 @@ namespace sql.Tests
             Assert.True(checkedForms >= 10, $"只找到 {checkedForms} 個 POST 表單，頁面可能沒有正確載入");
         }
 
+        // 登入頁的「註冊新帳號」要讓未登入的人能完成註冊；建立的帳號一律是一般使用者，表單仍要帶防偽 token。
+        [Fact]
+        public async Task 未登入可以從註冊頁建立一般帳號_沒帶防偽token會被擋()
+        {
+            var userName = "reg_" + Guid.NewGuid().ToString("N")[..8];
+            var noTokenUser = userName + "x";
+            try
+            {
+                var client = NewClient(withApiHeader: false);
+                var page = await client.GetAsync("/Home/addAccount");
+                Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+                var html = await page.Content.ReadAsStringAsync();
+                Assert.Contains("返回登入", html);
+                var token = System.Text.RegularExpressions.Regex.Match(
+                    html, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"");
+                Assert.True(token.Success, "註冊頁找不到防偽欄位");
+
+                Dictionary<string, string> Form(string name) => new()
+                {
+                    ["UserName"] = name,
+                    ["Password"] = "RegTest!123",
+                    ["Age"] = "25",
+                    ["Email"] = name + "@example.invalid",
+                    ["Phone"] = "0900000000"
+                };
+
+                // 沒帶 token：被 CSRF 防護擋下，不會建立帳號。
+                // 一般表單驗證失敗時會導回來源頁並顯示「頁面已過期」，這裡沒有來源頁，所以導回首頁（見 CsrfProtection）。
+                var rejected = await client.PostAsync("/Home/addAccount", new FormUrlEncodedContent(Form(noTokenUser)));
+                Assert.Equal(HttpStatusCode.Redirect, rejected.StatusCode);
+                Assert.Equal("/", rejected.Headers.Location!.ToString());
+                Assert.Equal(0, TestDatabase.Scalar($"SELECT COUNT(*) FROM member WHERE userName = '{noTokenUser}' AND @EquipmentId = 0", 0));
+
+                // 帶 token：建立成功並回到登入頁。
+                var form = Form(userName);
+                form["__RequestVerificationToken"] = System.Net.WebUtility.HtmlDecode(token.Groups[1].Value);
+                var created = await client.PostAsync("/Home/addAccount", new FormUrlEncodedContent(form));
+                // 成功後導回登入頁；登入頁是網站預設路由，所以網址是「/」。
+                // 成功或失敗都導向「/」，真正的判斷依據是下面資料庫裡有沒有建立帳號。
+                Assert.Equal(HttpStatusCode.Redirect, created.StatusCode);
+                Assert.Equal("/", created.Headers.Location!.ToString());
+
+                using var connection = new SqlConnection(TestDatabase.ConnectionString);
+                connection.Open();
+                using var command = new SqlCommand("SELECT role FROM member WHERE userName = @UserName", connection);
+                command.Parameters.AddWithValue("@UserName", userName);
+                Assert.Equal("user", command.ExecuteScalar());
+            }
+            finally
+            {
+                using var connection = new SqlConnection(TestDatabase.ConnectionString);
+                connection.Open();
+                using var command = new SqlCommand("DELETE FROM member WHERE userName IN (@A, @B)", connection);
+                command.Parameters.AddWithValue("@A", userName);
+                command.Parameters.AddWithValue("@B", noTokenUser);
+                command.ExecuteNonQuery();
+            }
+        }
+
         [Fact]
         public async Task 一般頁面未登入_導向登入頁()
         {

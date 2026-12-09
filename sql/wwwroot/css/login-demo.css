@@ -1,0 +1,85 @@
+/* 登入頁專用排版，避免影響共用 Login.css 的忘記密碼頁。 */
+.login-page {
+    padding: 24px 0;
+}
+
+.login-layout {
+    display: grid;
+    grid-template-columns: 400px minmax(0, 320px);
+    align-items: center;
+    gap: 28px;
+    max-width: 748px;
+    margin: 0 auto;
+}
+
+.login-panel {
+    min-width: 0;
+}
+
+.demo-accounts {
+    padding: 28px;
+    border-radius: 15px;
+    background: #fff;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .16);
+    color: #292337;
+}
+
+.demo-accounts h2 {
+    margin: 0 0 8px;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.demo-accounts-intro {
+    margin: 0 0 24px;
+    color: #686174;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.demo-account + .demo-account {
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid #ebe5f4;
+}
+
+.demo-account h3 {
+    margin: 0 0 12px;
+    color: #5723a6;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.demo-account dl,
+.demo-account dd {
+    margin: 0;
+}
+
+.demo-account dl > div {
+    display: grid;
+    grid-template-columns: 48px 1fr;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 6px;
+}
+
+.demo-account dt {
+    color: #686174;
+    font-size: 14px;
+    font-weight: 400;
+}
+
+.demo-account code {
+    color: #292337;
+    font-size: 16px;
+    overflow-wrap: anywhere;
+}
+
+/* 狹窄螢幕將展示資訊移到表單下方，保持閱讀與填寫順序。 */
+@media (max-width: 799px) {
+    .login-layout {
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 400px;
+        gap: 20px;
+    }
+}
