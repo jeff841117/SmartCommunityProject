@@ -1,7 +1,6 @@
 ﻿using Dapper;
-using sql.Models;
 
-namespace sql.Repositories
+namespace SmartCommunity.Reservations
 {
     // EquipmentRepository 專門處理設備資料表的讀寫。
     // 這樣 Controller 與 Service 就不需要直接寫 SQL。

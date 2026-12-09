@@ -1,9 +1,7 @@
 ﻿using Dapper;
 using Microsoft.Data.SqlClient;
-using sql.Models;
-using sql.Services;
 
-namespace sql.Repositories
+namespace SmartCommunity.Reservations
 {
     // QueueRepository 專門處理排隊資料表的讀寫。
     // 目標是讓 Service 不需要直接碰 SQL。

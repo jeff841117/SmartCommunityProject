@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Caching.Memory;
 using sql.Models;
-using sql.Repositories;
 using System.Security.Claims;
 
 namespace sql.Services

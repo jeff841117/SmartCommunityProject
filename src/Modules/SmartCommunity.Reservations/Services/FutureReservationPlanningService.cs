@@ -1,7 +1,5 @@
-using sql.Models;
-using sql.Repositories;
 
-namespace sql.Services
+namespace SmartCommunity.Reservations
 {
     // 這一層專門負責「未來時段規劃」，
     // 讓前台選日期後，可以拿到當天還有效、且符合規則的時間點。

@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 這個 helper 專門把資料庫裡的狀態數字，
     // 轉成前後台都能共用的中文文字與樣式 class。

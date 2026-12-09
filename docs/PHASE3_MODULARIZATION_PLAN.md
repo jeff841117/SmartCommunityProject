@@ -34,7 +34,7 @@ src/
   SmartCommunity.SharedKernel/           各模組共用：台灣時鐘、資料庫連線、API 回應格式、業務例外、稽核紀錄
   Modules/
     SmartCommunity.Identity/             帳號、登入、忘記密碼
-    SmartCommunity.Reservation/          設備、預約、排隊、觀察者、背景到期檢查
+    SmartCommunity.Reservations/         設備、預約、排隊、觀察者、背景到期檢查（複數，見 3-4 備註）
 tests/
   SmartCommunity.Tests/                  （由 tests/sql.Tests 改名）
 ```
@@ -102,7 +102,15 @@ tests/
 
 搬入：設備、預約、排隊的 Model / Repository / Service，`EquipmentLock`、`RepositorySqlHelper`、觀察者（Subject / Manager / Observer）、`EquipmentStateNotifier`、`QueueProcessingCoordinator`、`FutureReservationPlanningService`、`ExpiredReservationCheckerService`。
 
-**完成標準**：Reservation 只參照 `SharedKernel`；並行測試（20 個請求搶 1 個名額只成功 1 筆）與所有預約排隊測試通過；煙霧測試完整跑一次。
+實作備註：
+- 專案與命名空間用複數 `SmartCommunity.Reservations`：模組裡有 `Reservation` 類別，若命名空間也叫 `SmartCommunity.Reservation`，
+  3-5 把網站改成 `SmartCommunity.Web.*` 之後，網站程式寫 `Reservation` 會先找到同名命名空間而編譯失敗。
+- `AdminRescheduleReservationFormViewModel` 同時是 API 請求格式與服務層輸入，搬進模組（類別名稱不變，Swagger schema 不變）。
+- 驗證多做一項：比對搬移前後的 `swagger.json`，必須逐字相同。
+- `ReservationDashboardFilterOptions` 是後台儀表板的下拉選單選項，和篩選條件同檔一起搬進模組（與 3-3 的 `AccountManagementOptions` 同一類取捨）；
+  模組要給其他介面使用時再拆回 Web。
+
+**完成標準**：Reservations 只參照 `SharedKernel`；並行測試（20 個請求搶 1 個名額只成功 1 筆）與所有預約排隊測試通過；煙霧測試完整跑一次。
 
 ### 3-5 收尾
 

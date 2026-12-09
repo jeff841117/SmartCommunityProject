@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 管理者在真正送出調整前，先看這次變更會造成什麼影響。
     // 這個模型不負責真正寫資料，只是把推算結果整理給後台畫面。

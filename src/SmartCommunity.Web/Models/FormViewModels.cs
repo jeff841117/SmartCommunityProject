@@ -148,20 +148,6 @@ namespace sql.Models
         public string SuccessMessage { get; set; } = string.Empty;
         public string DebugCode { get; set; } = string.Empty;
     }
-
-    public class AdminRescheduleReservationFormViewModel
-    {
-        [Required(ErrorMessage = "請提供預約編號")]
-        public int ReservationId { get; set; }
-
-        [Required(ErrorMessage = "請選擇新的預約日期")]
-        public string ReservationDate { get; set; } = string.Empty;
-
-        [Required(ErrorMessage = "請選擇新的預約時間")]
-        public string SelectedSlotStartTime { get; set; } = string.Empty;
-
-        public bool ConfirmQueueExpected { get; set; }
-    }
 }
 
 

@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using sql.Models;
-using sql.Repositories;
 using sql.Services;
 using System.Text.Json;
 

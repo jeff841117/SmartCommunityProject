@@ -1,6 +1,6 @@
 ﻿using System.Collections.Concurrent;
 
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // ReservationObserverManager：保存「每台設備一個 ReservationSubject」的對照表，整個網站共用一份。
     //

@@ -1,10 +1,9 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
-using sql.Models;
 using System.Collections.Concurrent;
 using System.Data;
 
-namespace sql.Repositories
+namespace SmartCommunity.Reservations
 {
     // EquipmentLock：同一台設備的「檢查名額 → 寫入」流程，一次只允許一個請求執行。
     //

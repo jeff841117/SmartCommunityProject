@@ -1,5 +1,4 @@
 using sql.Models;
-using sql.Repositories;
 using System.Diagnostics;
 
 namespace sql.Tests

@@ -1,6 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
-
-namespace sql.Models
+﻿
+namespace SmartCommunity.Reservations
 {
     public interface IReservationObserver
     {

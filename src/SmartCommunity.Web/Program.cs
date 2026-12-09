@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using sql.Models;
-using sql.Repositories;
 using sql.Services;
 
 //建立 ASP.NET Core 應用程式的 builder，並指定執行目錄與靜態檔目錄

@@ -30,7 +30,8 @@ namespace sql.Tests
         // 每個模組挑一個代表型別，用來取得它的組件。
         public static TheoryData<string, Type> ModuleAssemblies => new()
         {
-            { "SmartCommunity.Identity", typeof(AccountService) }
+            { "SmartCommunity.Identity", typeof(AccountService) },
+            { "SmartCommunity.Reservations", typeof(ReservationService) }
         };
 
         [Theory]

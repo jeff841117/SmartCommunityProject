@@ -1,9 +1,7 @@
 ﻿using Dapper;
 using Microsoft.Data.SqlClient;
-using sql.Models;
-using sql.Services;
 
-namespace sql.Repositories
+namespace SmartCommunity.Reservations
 {
     // Repository 層的工作很單純：專心跟資料庫溝通。
     // 這樣 Service 不需要知道 SQL 長什麼樣子，分工會更清楚。
