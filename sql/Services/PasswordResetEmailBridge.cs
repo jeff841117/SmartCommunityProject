@@ -12,10 +12,14 @@ namespace sql.Services
         private readonly IWebHostEnvironment _environment;
         private readonly PasswordResetEmailOptions _options;
 
+        private readonly TaiwanClock _clock;
+
         public PasswordResetEmailBridge(
             IWebHostEnvironment environment,
-            IOptions<PasswordResetEmailOptions> options)
+            IOptions<PasswordResetEmailOptions> options,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _environment = environment;
             _options = options.Value;
         }
@@ -79,7 +83,7 @@ namespace sql.Services
             var logPath = Path.Combine(logDirectory, "password-reset-email-requests.jsonl");
             var payload = new
             {
-                SentAt = DateTime.Now,
+                SentAt = _clock.Now,
                 request.UserId,
                 request.UserName,
                 request.Email,
@@ -184,7 +188,7 @@ namespace sql.Services
             var logPath = Path.Combine(logDirectory, "password-reset-email-errors.jsonl");
             var payload = new
             {
-                LoggedAt = DateTime.Now,
+                LoggedAt = _clock.Now,
                 request.UserId,
                 request.UserName,
                 request.Email,

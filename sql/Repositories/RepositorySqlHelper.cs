@@ -53,17 +53,5 @@ namespace sql.Repositories
                 });
         }
 
-        public static DateTime GetTaiwanTime()
-        {
-            try
-            {
-                var taiwanTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
-                return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, taiwanTimeZone);
-            }
-            catch
-            {
-                return DateTime.UtcNow.AddHours(8);
-            }
-        }
     }
 }

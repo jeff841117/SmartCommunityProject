@@ -34,10 +34,14 @@ namespace sql.Repositories
         private readonly DBmanager _dbManager;
         private readonly EquipmentStateNotifier _equipmentStateNotifier;
 
+        private readonly TaiwanClock _clock;
+
         public QueueRepository(
             DBmanager dbManager,
-            EquipmentStateNotifier equipmentStateNotifier)
+            EquipmentStateNotifier equipmentStateNotifier,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _dbManager = dbManager;
             _equipmentStateNotifier = equipmentStateNotifier;
         }
@@ -87,7 +91,7 @@ namespace sql.Repositories
                     // 補位前先再確認一次，避免排隊者其實已經有相同設備的使用中預約。
                     if (!HasActiveReservationForSameEquipment(connection, equipmentId, nextInQueue.UserId))
                     {
-                        var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
+                        var taiwanTime = _clock.Now;
 
                         if (nextInQueue.ReservationId.HasValue && nextInQueue.ReservationId.Value > 0)
                         {
@@ -213,7 +217,7 @@ namespace sql.Repositories
                     new
                     {
                         Status = (int)ReservationStatus.Cancelled,
-                        CancelledAt = RepositorySqlHelper.GetTaiwanTime(),
+                        CancelledAt = _clock.Now,
                         Id = reservationId.Value
                     });
             }
@@ -266,7 +270,7 @@ namespace sql.Repositories
                     new
                     {
                         Status = (int)ReservationStatus.Cancelled,
-                        CancelledAt = RepositorySqlHelper.GetTaiwanTime(),
+                        CancelledAt = _clock.Now,
                         CancelReason = "管理者於後台取消排隊中的預約",
                         CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
                         Id = reservationId.Value
@@ -347,14 +351,14 @@ namespace sql.Repositories
                 }) > 0;
         }
 
-        private static void MarkQueueEntryConverted(SqlConnection connection, int queueId)
+        private void MarkQueueEntryConverted(SqlConnection connection, int queueId)
         {
             connection.Execute(@"
                 UPDATE WaitingQueue
                 SET QueueStatus = 2,
                     ConvertedToInProgressAt = @ConvertedAt
                 WHERE Id = @Id",
-                new { ConvertedAt = RepositorySqlHelper.GetTaiwanTime(), Id = queueId });
+                new { ConvertedAt = _clock.Now, Id = queueId });
         }
 
         private static void RemoveFromQueue(SqlConnection connection, int queueId)
@@ -393,7 +397,7 @@ namespace sql.Repositories
                     {
                         CompletedStatus = (int)ReservationStatus.Completed,
                         InProgressStatus = (int)ReservationStatus.InProgress,
-                        EndTime = RepositorySqlHelper.GetTaiwanTime(),
+                        EndTime = _clock.Now,
                         reservation.Id
                     });
                 if (updated == 0)
@@ -405,7 +409,7 @@ namespace sql.Repositories
             }
         }
 
-        private static List<ExpiredQueueReservationInfo> GetExpiredReservations(SqlConnection connection)
+        private List<ExpiredQueueReservationInfo> GetExpiredReservations(SqlConnection connection)
         {
             return connection.Query<ExpiredQueueReservationInfo>(@"
                 SELECT r.Id, r.EquipmentId
@@ -416,7 +420,7 @@ namespace sql.Repositories
                 new
                 {
                     Status = (int)ReservationStatus.InProgress,
-                    CurrentTime = RepositorySqlHelper.GetTaiwanTime()
+                    CurrentTime = _clock.Now
                 }).ToList();
         }
 

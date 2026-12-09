@@ -1,4 +1,5 @@
-﻿using Dapper;
+﻿using sql.Services;
+using Dapper;
 using Microsoft.Data.SqlClient;
 using sql.Models;
 
@@ -29,8 +30,11 @@ namespace sql.Repositories
 
         private readonly DBmanager _dbManager;
 
-        public AccountRepository(DBmanager dbManager)
+        private readonly TaiwanClock _clock;
+
+        public AccountRepository(DBmanager dbManager, TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _dbManager = dbManager;
         }
 
@@ -148,8 +152,19 @@ namespace sql.Repositories
         {
             using var connection = _dbManager.CreateConnection();
             connection.Execute(@"
-                INSERT INTO PasswordResetCodes(UserId, Email, Code, ExpiredAt, UsedAt, Status)
-                VALUES(@UserId, @Email, @Code, @ExpiredAt, @UsedAt, @Status)", resetCode);
+                INSERT INTO PasswordResetCodes(UserId, Email, Code, ExpiredAt, UsedAt, Status, CreatedAt)
+                VALUES(@UserId, @Email, @Code, @ExpiredAt, @UsedAt, @Status, @CreatedAt)",
+                new
+                {
+                    resetCode.UserId,
+                    resetCode.Email,
+                    resetCode.Code,
+                    resetCode.ExpiredAt,
+                    resetCode.UsedAt,
+                    resetCode.Status,
+                    // 建立時間也用程式端的台灣時間，和同一筆的 ExpiredAt / UsedAt 一致（不依賴資料表預設值 GETDATE()）
+                    CreatedAt = _clock.Now
+                });
         }
 
         public void MarkPasswordResetCodeAsExpired(int id)
@@ -164,8 +179,8 @@ namespace sql.Repositories
             connection.Execute(@"
                 UPDATE PasswordResetCodes
                 SET Status = 2,
-                    UsedAt = GETDATE()
-                WHERE Id = @id", new { id });
+                    UsedAt = @UsedAt   -- 用程式端的台灣時間，不依賴資料庫主機的時區
+                WHERE Id = @id", new { id, UsedAt = _clock.Now });
         }
 
         public void UpdatePasswordByUserId(int userId, string newPassword)

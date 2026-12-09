@@ -10,8 +10,11 @@ namespace sql.Services
         private static readonly HashSet<string> AllowedCategories = ["場館", "場地", "其他"];
         private readonly EquipmentRepository _equipmentRepository;
 
-        public EquipmentService(EquipmentRepository equipmentRepository)
+        private readonly TaiwanClock _clock;
+
+        public EquipmentService(EquipmentRepository equipmentRepository, TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _equipmentRepository = equipmentRepository;
         }
 
@@ -57,11 +60,11 @@ namespace sql.Services
                     CanReserve = false,
                     IsFull = false,
                     Message = "設備不存在",
-                    ServerTaiwanTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                    ServerTaiwanTime = _clock.Now.ToString("yyyy-MM-dd HH:mm:ss")
                 };
             }
 
-            var currentTime = DateTime.Now.TimeOfDay;
+            var currentTime = _clock.Now.TimeOfDay;
             var isInOperatingHours = currentTime >= equipment.OpenTime && currentTime <= equipment.CloseTime;
             var currentUsers = _equipmentRepository.GetCurrentUsers(equipmentId);
             var isWithinCapacity = currentUsers < equipment.MaxUsers;
@@ -75,7 +78,7 @@ namespace sql.Services
                 CurrentUsers = currentUsers,
                 MaxUsers = equipment.MaxUsers,
                 AverageUsageTime = equipment.AvailableTime,
-                ServerTaiwanTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                ServerTaiwanTime = _clock.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 OpenTime = equipment.OpenTime.ToString(@"hh\:mm"),
                 CloseTime = equipment.CloseTime.ToString(@"hh\:mm")
             };

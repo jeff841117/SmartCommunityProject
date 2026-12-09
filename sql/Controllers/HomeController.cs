@@ -12,13 +12,17 @@ namespace sql.Controllers
         private readonly AccountService _accountService;
         private readonly AdminActionLogService _adminActionLogService;
 
+        private readonly TaiwanClock _clock;
+
         public HomeController(
             ILogger<HomeController> logger,
             AccountService accountService,
             AdminActionLogService adminActionLogService,
-            CurrentUserService currentUserService)
+            CurrentUserService currentUserService,
+            TaiwanClock clock)
             : base(currentUserService)
         {
+            _clock = clock;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _logger = logger;
             _accountService = accountService;
             _adminActionLogService = adminActionLogService;
@@ -76,7 +80,7 @@ namespace sql.Controllers
             }
 
             var fileBytes = _adminActionLogService.ExportLogsAsCsv(filter);
-            var fileName = $"admin-action-logs-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+            var fileName = $"admin-action-logs-{_clock.Now:yyyyMMdd-HHmmss}.csv";
             return File(fileBytes, "text/csv; charset=utf-8", fileName);
         }
 
