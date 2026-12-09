@@ -29,7 +29,10 @@ namespace SmartCommunity.Reservations
 
                         // 每分鐘檢查一次過期預約
                         reservationService.AutoCompleteExpiredReservations();
-                        _logger.LogInformation("已檢查過期預約");
+                        // 每分鐘一行的例行紀錄用 Debug 等級：正式站預設只記 Information 以上，
+                        // 不然 pm2 的 log 一年會累積幾十萬行。要追查時把這個類別的 LogLevel 調成 Debug 即可。
+                        // 啟動、停止與錯誤仍用 Information / Error，照常寫進 log。
+                        _logger.LogDebug("已檢查過期預約");
                     }
                 }
                 catch (Exception ex)
