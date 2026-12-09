@@ -1,0 +1,61 @@
+# CI：每次推送或發 PR 時，自動建置並跑整合測試。
+#
+# 測試需要真的 SQL Server（驗證並行、鎖與資料庫比對規則），所以用官方 SQL Server 容器當服務：
+# - 資料庫結構由網站同一套 DbUp migration 從空資料庫建出來，不需要任何正式資料。
+# - SA 密碼每次執行時才組出來（含本次執行編號），只存在這台一次性的 CI 機器上，不寫進 repo。
+#
+# 之後若要擴充：例如加上發佈成品、程式碼覆蓋率，在 test 步驟後面新增步驟即可。
+name: CI
+
+on:
+  push:
+    branches: [reserve, reserve-refactor]
+  pull_request:
+    branches: [reserve, reserve-refactor]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      SA_PASSWORD: Ci-${{ github.run_id }}-${{ github.run_attempt }}-Aa1!
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Ci-${{ github.run_id }}-${{ github.run_attempt }}-Aa1!
+          # 和正式資料庫相同的定序，email 比對規則才會一致。
+          MSSQL_COLLATION: SQL_Latin1_General_CP1_CI_AS
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci-${{ github.run_id }}-${{ github.run_attempt }}-Aa1!' -Q 'SELECT 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 還原套件
+        run: dotnet restore sql.sln
+
+      - name: 建置
+        run: dotnet build sql.sln --configuration Release --no-restore
+
+      - name: 整合測試
+        env:
+          # 測試資料庫名稱必須以 _tests 結尾（TestDatabase 會檢查），第一次連線時自動建立並跑 migration。
+          SQL_TEST_CONNECTION: Server=localhost,1433;Initial Catalog=sql_db_ci_tests;User Id=sa;Password=${{ env.SA_PASSWORD }};Encrypt=False;TrustServerCertificate=True;Max Pool Size=200;
+        run: dotnet test tests/sql.Tests --configuration Release --no-build --logger "console;verbosity=normal"
