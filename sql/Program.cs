@@ -111,6 +111,9 @@ builder.Services.AddScoped<FutureReservationPlanningService>();
 
 // 背景服務：固定時間檢查是否有過期預約需要自動結束。 
 builder.Services.AddHostedService<ExpiredReservationCheckerService>();
+// 忘記密碼寄信改在背景處理（見 PasswordResetEmailQueue 的說明）。佇列整個網站共用一份，所以是 Singleton。
+builder.Services.AddSingleton<PasswordResetEmailQueue>();
+builder.Services.AddHostedService<PasswordResetEmailWorker>();
 
 if (!builder.Environment.IsDevelopment())                           //判斷目前不是開發環境
 {
