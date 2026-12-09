@@ -244,13 +244,17 @@ namespace sql.Controllers
                 return RedirectToAction("Index");
             }
 
+            // 結果訊息放進 TempData，轉回設備清單頁後顯示（見 Views/Equipment/Index.cshtml）。
             try
             {
-                _equipmentService.DeleteEquipment(form.Id);
+                var result = _equipmentService.DeleteEquipment(form.Id);
+                TempData[result.Success ? "Success" : "Error"] = result.Message;
             }
-            catch
+            catch (Exception ex)
             {
-                return RedirectToAction("Privacy");
+                // 例如檢查完到刪除之間剛好有人預約，外鍵擋下刪除；記 log，畫面只顯示一般訊息。
+                _logger.LogError(ex, "刪除設備 {EquipmentId} 失敗", form.Id);
+                TempData["Error"] = "刪除設備失敗，請稍後再試。";
             }
 
             return RedirectToAction("Index");

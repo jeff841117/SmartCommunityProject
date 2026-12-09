@@ -58,6 +58,19 @@ namespace sql.Repositories
                 equipment);
         }
 
+        // 這台設備是否有任何預約或排隊紀錄（不分狀態，歷史紀錄也算）。
+        // 預約與排隊資料表都用外鍵指向設備，有紀錄時資料庫不允許刪除設備，所以刪除前先用這個檢查，
+        // 才能回給管理者清楚的原因，而不是丟出外鍵錯誤。
+        public bool HasReservationOrQueueRecords(byte equipmentId)
+        {
+            using var connection = _dbManager.CreateConnection();
+            return connection.ExecuteScalar<bool>(@"
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM Reservations WHERE EquipmentId = @Id)
+                              OR EXISTS (SELECT 1 FROM WaitingQueue WHERE EquipmentId = @Id)
+                            THEN 1 ELSE 0 END",
+                new { Id = equipmentId });
+        }
+
         public void Delete(byte equipmentId)
         {
             using var connection = _dbManager.CreateConnection();

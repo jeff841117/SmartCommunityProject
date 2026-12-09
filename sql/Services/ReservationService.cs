@@ -168,12 +168,13 @@ namespace sql.Services
             }
 
             var taiwanTime = _clock.Now;
-            var historyRetentionCutoff = taiwanTime.AddMonths(-1);
-            _reservationRepository.DeleteHistoryReservationsOlderThan(currentUser.ReservationUserKey, historyRetentionCutoff);
+            // 「我的預約」只顯示最近一個月的歷史紀錄。
+            // 更早的紀錄仍保留在資料庫（不在讀取時刪除），只是不顯示；要改顯示範圍，改這裡的 AddMonths。
+            var historyDisplaySince = taiwanTime.AddMonths(-1);
             var scheduledReservations = _reservationRepository.GetScheduledReservations(currentUser.ReservationUserKey);
             var activeReservations = _reservationRepository.GetActiveReservations(currentUser.ReservationUserKey);
             var waitingReservations = _reservationRepository.GetWaitingQueues(currentUser.ReservationUserKey);
-            var historyReservations = _reservationRepository.GetHistoryReservations(currentUser.ReservationUserKey);
+            var historyReservations = _reservationRepository.GetHistoryReservations(currentUser.ReservationUserKey, historyDisplaySince);
 
             // 這裡是 Service 層很典型的工作：
             // Repository 只負責把資料拿回來，
