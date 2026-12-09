@@ -1,4 +1,5 @@
 ﻿using Dapper;
+using Microsoft.Data.SqlClient;
 using sql.Models;
 
 namespace sql.Repositories
@@ -182,23 +183,56 @@ namespace sql.Repositories
             }
         }
 
-        public void CreateAccount(account user)
+        // 建立帳號；帳號名稱或 email 已經有人用時不建立，回傳原因讓畫面顯示對應的中文訊息。
+        //
+        // 為什麼「檢查 + 新增」寫在同一個交易裡、還加 UPDLOCK, HOLDLOCK：
+        // 如果先查再分開新增，兩個人同時註冊同一個帳號時，兩邊都會查到「沒人用」然後都新增成功。
+        // 加鎖後第二個人會等第一個人新增完，再查到「已被使用」。
+        // 資料庫另外有唯一索引（Migrations/0005）當最後防線；萬一還是撞到，也換成同樣的結果回傳。
+        public CreateAccountResult CreateAccount(account user)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Execute(@"
-                INSERT INTO member(userName, password, age, email, phone, role, isActive)
-                VALUES(@userName, @password, @age, @email, @phone, @role, @isActive)",
-                new
-                {
-                    user.userName,
-                    user.password,
-                    user.age,
-                    // 空白的 email / phone 存成 NULL；空白角色存成 user。
-                    email = NullIfBlank(user.email),
-                    phone = NullIfBlank(user.phone),
-                    role = string.IsNullOrWhiteSpace(user.role) ? "user" : user.role,
-                    user.isActive
-                });
+            try
+            {
+                var result = connection.ExecuteScalar<int>(@"
+                    SET XACT_ABORT ON;
+                    BEGIN TRANSACTION;
+
+                    DECLARE @result INT = 0;
+                    IF EXISTS (SELECT 1 FROM member WITH (UPDLOCK, HOLDLOCK) WHERE userName = @userName)
+                        SET @result = 1;
+                    ELSE IF @email IS NOT NULL
+                        AND EXISTS (SELECT 1 FROM member WITH (UPDLOCK, HOLDLOCK) WHERE email = @email)
+                        SET @result = 2;
+                    ELSE
+                        INSERT INTO member(userName, password, age, email, phone, role, isActive)
+                        VALUES(@userName, @password, @age, @email, @phone, @role, @isActive);
+
+                    COMMIT TRANSACTION;
+                    SELECT @result;",
+                    new
+                    {
+                        // userName 欄位是 varchar(20)：參數也用 varchar 送，SQL Server 才能直接用唯一索引找那一筆；
+                        // 若用預設的 nvarchar，會先轉換整欄再比對而掃全表，加鎖時等於鎖住整張 member。
+                        userName = new DbString { Value = user.userName, IsAnsi = true, Length = 20 },
+                        user.password,
+                        user.age,
+                        // 空白的 email / phone 存成 NULL；空白角色存成 user。
+                        email = NullIfBlank(user.email?.Trim()),
+                        phone = NullIfBlank(user.phone),
+                        role = string.IsNullOrWhiteSpace(user.role) ? "user" : user.role,
+                        user.isActive
+                    });
+
+                return (CreateAccountResult)result;
+            }
+            catch (SqlException ex) when (ex.Number is 2601 or 2627)
+            {
+                // 2601 / 2627 = 違反唯一索引。訊息裡會帶索引名稱，用它判斷是哪個欄位重複。
+                return ex.Message.Contains("UX_member_email", StringComparison.OrdinalIgnoreCase)
+                    ? CreateAccountResult.DuplicateEmail
+                    : CreateAccountResult.DuplicateUserName;
+            }
         }
 
         public void UpdateAccount(account user)
@@ -227,7 +261,7 @@ namespace sql.Repositories
             {
                 user.id,
                 user.age,
-                email = NullIfBlank(user.email),
+                email = NullIfBlank(user.email?.Trim()),   // 和新增帳號一樣去掉前後空白，重複檢查才一致
                 phone = NullIfBlank(user.phone),
                 user.password // 不改密碼的 SQL 沒有 @password，Dapper 不會送出這個參數
             });
@@ -369,4 +403,12 @@ namespace sql.Repositories
 
     // 驗證登入 Cookie 用的帳號狀態快照。
     public sealed record MemberAuthState(bool IsActive, string Role, int AuthVersion);
+
+    // 建立帳號的結果；數值對應 CreateAccount 裡 SQL 回傳的 @result。
+    public enum CreateAccountResult
+    {
+        Created = 0,
+        DuplicateUserName = 1,
+        DuplicateEmail = 2
+    }
 }

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Hosting;
+﻿using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using System.Net;
@@ -310,6 +310,86 @@ namespace sql.Tests
                 using var command = new SqlCommand("DELETE FROM member WHERE userName IN (@A, @B)", connection);
                 command.Parameters.AddWithValue("@A", userName);
                 command.Parameters.AddWithValue("@B", noTokenUser);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        // 註冊失敗時要告訴使用者原因：帳號重複、email 重複（不分大小寫）、帳號太長，都留在註冊頁並顯示對應訊息，不建立帳號。
+        // 同一個來源 IP 每分鐘最多送出 10 次註冊，第 11 次回 429。
+        [Fact]
+        public async Task 註冊失敗會顯示原因_同一IP送太多次會被限流()
+        {
+            var baseName = "rgd_" + Guid.NewGuid().ToString("N")[..8];
+            var email = baseName + "@example.invalid";
+            try
+            {
+                var client = NewClient(withApiHeader: false);
+                var html = await client.GetStringAsync("/Home/addAccount");
+                var token = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(
+                    html, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"").Groups[1].Value);
+                Assert.False(string.IsNullOrEmpty(token), "註冊頁找不到防偽欄位");
+
+                Task<HttpResponseMessage> Register(string name, string mail) => client.PostAsync("/Home/addAccount", new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["UserName"] = name,
+                    ["Password"] = "RegTest!123",
+                    ["Age"] = "25",
+                    ["Email"] = mail,
+                    ["Phone"] = "0900000000",
+                    ["__RequestVerificationToken"] = token
+                }));
+
+                async Task AssertStaysWithMessage(HttpResponseMessage response, string message)
+                {
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);   // 留在註冊頁，沒有導向登入頁
+                    Assert.Contains(message, System.Net.WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+                }
+
+                int CountByName(string prefix) => TestDatabase.Scalar($"SELECT COUNT(*) FROM member WHERE userName LIKE '{prefix}%' AND @EquipmentId = 0", 0);
+
+                // 第 1 次：成功建立。
+                var first = await Register(baseName, email);
+                Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+                Assert.Equal(1, CountByName(baseName));
+
+                // 第 2 次：帳號重複。
+                await AssertStaysWithMessage(await Register(baseName, baseName + "x@example.invalid"), "這個帳號名稱已經有人使用");
+                // 第 3 次：email 重複（大小寫不同）。
+                await AssertStaysWithMessage(await Register(baseName + "b", email.ToUpperInvariant()), "這個電子郵件已經註冊過");
+                // 第 4 次：帳號超過 20 字（資料表欄位上限），在表單驗證就擋下並說明。
+                await AssertStaysWithMessage(await Register(baseName + "_too_long_name", baseName + "y@example.invalid"), "帳號最多 20 個字元");
+                // 第 5 次：帳號含中文（varchar 欄位存不了，會變成問號），也在表單驗證擋下。
+                await AssertStaysWithMessage(await Register("rgd中文", baseName + "z@example.invalid"), "帳號只能使用英文字母");
+                Assert.Equal(1, CountByName(baseName));
+
+                // 第 6 ~ 10 次仍在額度內；第 11 次被限流。
+                for (var i = 6; i <= 10; i++)
+                {
+                    var allowed = await Register(baseName, email);
+                    Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+                }
+                var limited = await Register(baseName + "c", baseName + "c@example.invalid");
+                Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+                Assert.Contains("嘗試次數過多", await limited.Content.ReadAsStringAsync());
+                Assert.Equal(1, CountByName(baseName));
+
+                // 換一個來源 IP 不受影響（額度是依 IP 計算）。
+                // 這裡故意不帶防偽 token：沒被限流的話會被 CSRF 擋下導回首頁（302），不會是 429，也不會建立帳號。
+                var other = NewClient(withApiHeader: false);
+                var otherResponse = await other.PostAsync("/Home/addAccount", new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["UserName"] = baseName + "d",
+                    ["Password"] = "RegTest!123",
+                    ["Age"] = "25"
+                }));
+                Assert.Equal(HttpStatusCode.Redirect, otherResponse.StatusCode);
+            }
+            finally
+            {
+                using var connection = new SqlConnection(TestDatabase.ConnectionString);
+                connection.Open();
+                using var command = new SqlCommand("DELETE FROM member WHERE userName LIKE @Prefix", connection);
+                command.Parameters.AddWithValue("@Prefix", baseName + "%");
                 command.ExecuteNonQuery();
             }
         }

@@ -431,19 +431,29 @@ namespace sql.Services
             }
         }
 
-        public bool CreateAccount(account user)
+        // 建立帳號（前台註冊、後台新增共用）。回傳成功與否，以及可以直接顯示給使用者的中文訊息。
+        // 帳號或 email 重複時告訴使用者是哪一項；其他非預期錯誤寫進 log，畫面只顯示「請稍後再試」，
+        // 不把資料庫的原始錯誤訊息丟給使用者。
+        public ApiOperationResponse CreateAccount(account user)
         {
             try
             {
                 user.role = string.IsNullOrWhiteSpace(user.role) ? "user" : user.role;
                 user.isActive = true;
                 user.password = PasswordHashHelper.HashPassword(user, user.password);
-                _accountRepository.CreateAccount(user);
-                return true;
+
+                var result = _accountRepository.CreateAccount(user);
+                return result switch
+                {
+                    CreateAccountResult.Created => new ApiOperationResponse { Success = true, Message = "新增帳號成功" },
+                    CreateAccountResult.DuplicateUserName => new ApiOperationResponse { Success = false, Message = "這個帳號名稱已經有人使用，請換一個。" },
+                    _ => new ApiOperationResponse { Success = false, Message = "這個電子郵件已經註冊過，請改用其他信箱，或到登入頁使用「忘記密碼」。" }
+                };
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                _logger.LogError(ex, "建立帳號 {UserName} 時發生錯誤", user.userName);
+                return new ApiOperationResponse { Success = false, Message = "新增帳號失敗，請稍後再試。" };
             }
         }
 

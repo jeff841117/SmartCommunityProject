@@ -1,4 +1,4 @@
-using Microsoft.Data.SqlClient;
+﻿using Microsoft.Data.SqlClient;
 using sql.Models;
 using sql.Repositories;
 
@@ -275,6 +275,60 @@ namespace sql.Tests
                 var everyone = repository.GetAllAccounts();
                 Assert.True(everyone.Count <= 100);
                 Assert.Equal(firstPage.Select(a => a.id), everyone.Select(a => a.id));
+            }
+            finally
+            {
+                CleanUp(prefix);
+            }
+        }
+
+        // 帳號名稱、email 不可重複：重複時不新增，並回傳是哪一項重複；email 比對不分大小寫、前後空白不算；
+        // 沒填 email 的帳號可以有很多個。資料庫也要有對應的唯一索引當最後防線。
+        [Fact]
+        public void 新增帳號_帳號名稱或email重複時不建立並回傳原因()
+        {
+            var prefix = NewPrefix();
+            CleanUp(prefix);
+            var repository = CreateRepository();
+
+            int Count() => Convert.ToInt32(TestDatabase.Scalar(
+                $"SELECT COUNT(*) FROM member WHERE userName LIKE '{prefix}%' AND @EquipmentId = 0", 0));
+
+            try
+            {
+                var email = prefix + "@example.invalid";
+                Assert.Equal(CreateAccountResult.Created, repository.CreateAccount(NewAccount(prefix + "a", email: email)));
+
+                // 同帳號名稱（換一個 email）：不建立。
+                Assert.Equal(CreateAccountResult.DuplicateUserName,
+                    repository.CreateAccount(NewAccount(prefix + "a", email: prefix + "other@example.invalid")));
+
+                // 同 email（大小寫不同、前後有空白）：不建立。
+                Assert.Equal(CreateAccountResult.DuplicateEmail,
+                    repository.CreateAccount(NewAccount(prefix + "b", email: "  " + email.ToUpperInvariant() + " ")));
+                Assert.Equal(1, Count());
+
+                // 沒填 email 的帳號可以有多個。
+                Assert.Equal(CreateAccountResult.Created, repository.CreateAccount(NewAccount(prefix + "c")));
+                Assert.Equal(CreateAccountResult.Created, repository.CreateAccount(NewAccount(prefix + "d", email: " ")));
+                Assert.Equal(3, Count());
+
+                // 資料庫唯一索引存在：繞過程式直接寫入重複資料也會被擋。
+                var ex = Assert.Throws<SqlException>(() => TestDatabase.Scalar(
+                    $"INSERT INTO member(userName, password, age, role, isActive) VALUES('{prefix}a', 'x', 1, 'user', 1); SELECT @EquipmentId", 0));
+                Assert.Contains("UX_member_userName", ex.Message);
+                ex = Assert.Throws<SqlException>(() => TestDatabase.Scalar(
+                    $"INSERT INTO member(userName, password, age, email, role, isActive) VALUES('{prefix}e', 'x', 1, '{email}', 'user', 1); SELECT @EquipmentId", 0));
+                Assert.Contains("UX_member_email", ex.Message);
+                Assert.Equal(3, Count());
+
+                // 修改帳號時把 email 改成別人的（含前後空白）也會被擋：
+                // 資料庫回「違反唯一索引」，AccountService.UpdateAccount 會把它轉成「帳號名稱或電子郵箱已被使用」。
+                var other = repository.GetAccountByUserName(prefix + "c")!;
+                var updateEx = Assert.Throws<SqlException>(() =>
+                    repository.UpdateAccount(new account { id = other.id, age = 30, email = " " + email + " ", phone = "", password = "" }));
+                Assert.True(updateEx.Number is 2601 or 2627, $"預期唯一索引錯誤，實際是 {updateEx.Number}");
+                Assert.Equal(string.Empty, repository.GetAccountByUserName(prefix + "c")!.email);
             }
             finally
             {
