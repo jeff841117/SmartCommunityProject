@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
@@ -130,6 +131,28 @@ if (!builder.Environment.IsDevelopment())                           //判斷目�
 builder.Services.AddAppAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddAppCsrfProtection(builder.Configuration, builder.Environment);   // CSRF 防護（見 Services/CsrfProtection.cs）
 
+// 正式站是「瀏覽器 --https--> Cloudflare --> cloudflared --http--> 本機網站」，網站本身收到的是 http。
+// cloudflared 會帶 X-Forwarded-Proto: https，這裡讓網站採信它，把請求視為 https，原因：
+// 1. 防偽 Cookie 設成一律 Secure，若網站以為是 http 會直接丟例外，有表單的頁面全部 500。
+// 2. 未登入導向登入頁、HSTS、UseHttpsRedirection 都依 Request.IsHttps 判斷。
+// 只採信 X-Forwarded-Proto；來源 IP 仍由限流政策讀 CF-Connecting-IP（見 Services/RateLimitPolicies.cs）。
+// 預設只信任本機（127.0.0.1 / ::1）送來的標頭，也就是同一台機器上的 cloudflared，外部偽造的標頭不會被採用。
+// 之後若 Proxy 不在本機（例如另一台主機或容器），要在 KnownProxies / KnownNetworks 加上它的位址。
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+});
+
+// 只要 Cookie 是「一律 Secure」（非開發環境、且沒有用 Authentication:CookieSecure=false 開本機 http 測試模式），
+// 就把 http 請求轉到 https 的 443 埠。原因：
+// - 使用者用 http:// 進站時 Cloudflare 會帶 X-Forwarded-Proto: http，防偽系統看到 http 會丟例外變成 500。
+// - 網站本身只監聽 http，UseHttpsRedirection 找不到 https 埠就不會轉址，所以要明確指定 443（Cloudflare 對外的 https 埠）。
+// 判斷條件和 Services/AppAuthentication.cs、Services/CsrfProtection.cs 的 Secure 設定一致，之後若要改要三處一起改。
+if (!builder.Environment.IsDevelopment() && builder.Configuration.GetValue("Authentication:CookieSecure", true))
+{
+    builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
+}
+
 var app = builder.Build();                                          // 根據前面註冊的服務與設定建立 WebApplication 實例
 
 // 啟動時先把資料庫結構更新到最新版（見 Database/DatabaseMigrator.cs）。
@@ -140,6 +163,9 @@ if (app.Configuration.GetValue("Database:RunMigrationsOnStartup", true))
     var migrationLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseMigration");
     sql.Database.DatabaseMigrator.Migrate(new DBmanager(app.Configuration).ConnectionString, migrationLogger);
 }
+
+// 必須放在最前面：後面的 HSTS、HTTPS 導向、認證、防偽都要看到「已還原成 https」的請求。
+app.UseForwardedHeaders();
 
 // 設定請求處理管線。 非開發環境啟用統一錯誤頁與 HSTS，避免暴露詳細錯誤並強制使用 HTTPS
 if (!app.Environment.IsDevelopment())                               //判斷目前不是開發環境
