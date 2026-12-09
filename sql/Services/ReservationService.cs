@@ -13,10 +13,14 @@ namespace sql.Services
         private readonly ReservationRepository _reservationRepository;
         private readonly AdminActionLogService _adminActionLogService;
 
+        private readonly TaiwanClock _clock;
+
         public ReservationService(
             ReservationRepository reservationRepository,
-            AdminActionLogService adminActionLogService)
+            AdminActionLogService adminActionLogService,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _reservationRepository = reservationRepository;
             _adminActionLogService = adminActionLogService;
         }
@@ -163,7 +167,7 @@ namespace sql.Services
                 return new UserReservationsResponse();
             }
 
-            var taiwanTime = GetTaiwanTime();
+            var taiwanTime = _clock.Now;
             var historyRetentionCutoff = taiwanTime.AddMonths(-1);
             _reservationRepository.DeleteHistoryReservationsOlderThan(currentUser.ReservationUserKey, historyRetentionCutoff);
             var scheduledReservations = _reservationRepository.GetScheduledReservations(currentUser.ReservationUserKey);
@@ -217,7 +221,7 @@ namespace sql.Services
         public ReservationDashboardResponse GetReservationDashboard(ReservationDashboardFilter? filter = null)
         {
             var normalizedFilter = NormalizeDashboardFilter(filter);
-            var taiwanTime = GetTaiwanTime();
+            var taiwanTime = _clock.Now;
             var activeReservations = _reservationRepository.GetAllActiveReservations()
                 .Select(r =>
                 {
@@ -407,11 +411,11 @@ namespace sql.Services
                     CanReserve = false,
                     IsFull = false,
                     Message = "設備不存在",
-                    ServerTaiwanTime = GetTaiwanTime().ToString("yyyy-MM-dd HH:mm:ss")
+                    ServerTaiwanTime = _clock.Now.ToString("yyyy-MM-dd HH:mm:ss")
                 };
             }
 
-            var taiwanTime = GetTaiwanTime();
+            var taiwanTime = _clock.Now;
             var currentTimeOfDay = taiwanTime.TimeOfDay;
             var isInOperatingHours = currentTimeOfDay >= equipment.OpenTime &&
                                      currentTimeOfDay <= equipment.CloseTime;
@@ -454,32 +458,17 @@ namespace sql.Services
             };
         }
 
-        // 統一取得台灣時間，避免時區計算散落在各處。
-        private DateTime GetTaiwanTime()
-        {
-            try
-            {
-                var taiwanTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
-                return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, taiwanTimeZone);
-            }
-            catch
-            {
-                return DateTime.UtcNow.AddHours(8);
-            }
-        }
-
         // 剩餘時間 = 可使用分鐘數 - 已過去分鐘數。
         // 特別注意：如果 StartTime 是 UTC，要先換成台灣時間再算。
         private int CalculateRemainingTimeTaiwan(DateTime startTime, int availableTime)
         {
             try
             {
-                var taiwanTime = GetTaiwanTime();
+                var taiwanTime = _clock.Now;
 
                 if (startTime.Kind == DateTimeKind.Utc)
                 {
-                    var taiwanTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei");
-                    startTime = TimeZoneInfo.ConvertTimeFromUtc(startTime, taiwanTimeZone);
+                    startTime = TaiwanClock.FromUtc(startTime);
                 }
 
                 var elapsedMinutes = (int)(taiwanTime - startTime).TotalMinutes;

@@ -35,6 +35,8 @@ namespace sql.Services
         private const string PasswordResetCodeFailedMessage = "驗證碼錯誤或已失效，請確認後再試，或重新申請驗證碼。";
         private static readonly TimeSpan PasswordResetAttemptWindow = TimeSpan.FromMinutes(15);
 
+        private readonly TaiwanClock _clock;
+
         public AccountService(
             AccountRepository accountRepository,                                            //接收帳號資料存取層實例，供服務內部操作帳號資料
             PasswordResetEmailBridge passwordResetEmailBridge,                              //接收密碼重設寄信橋接服務實例，供後續發送重設郵件
@@ -42,8 +44,10 @@ namespace sql.Services
             IOptions<PasswordResetEmailOptions> passwordResetEmailOptions,                  //接收設定綁定後的密碼重設寄信選項
             IMemoryCache memoryCache,
             ILogger<AccountService> logger,
-            PasswordResetEmailQueue passwordResetEmailQueue)
+            PasswordResetEmailQueue passwordResetEmailQueue,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _accountRepository = accountRepository;                                         //把注入的帳號資料存取層保存到欄位，供其他方法重複使用
             _passwordResetEmailBridge = passwordResetEmailBridge;                           //把注入的寄信橋接服務保存到欄位，供密碼重設流程使用
             _environment = environment;                                                     //把目前網站環境資訊保存到欄位，方便後續判斷執行環境
@@ -157,7 +161,7 @@ namespace sql.Services
                 _memoryCache.Remove(GetPasswordResetAttemptKey(user.id));
 
                 var verificationCode = GenerateSixDigitCode();                              //產生一組六位數驗證碼，供本次密碼重設流程使用
-                var expiredAt = DateTime.Now.AddMinutes(10);                                //設定驗證碼有效期限為現在起十分鐘內，避免驗證碼長時間可用
+                var expiredAt = _clock.Now.AddMinutes(10);                                //設定驗證碼有效期限為現在起十分鐘內，避免驗證碼長時間可用
 
                 _accountRepository.CancelActivePasswordResetCodes(user.id, email);          //先把這個帳號目前尚未失效的重設驗證碼標記停用，避免多組驗證碼同時有效
                 _accountRepository.CreatePasswordResetCode(new PasswordResetCodeRecord      //建立新的密碼重設驗證碼紀錄，寫入資料庫供後續比對
@@ -313,7 +317,7 @@ namespace sql.Services
                     };
                 }
 
-                if (resetCode.ExpiredAt < DateTime.Now)
+                if (resetCode.ExpiredAt < _clock.Now)
                 {
                     _accountRepository.MarkPasswordResetCodeAsExpired(resetCode.Id);
                     return new ResetPasswordResult

@@ -1,3 +1,4 @@
+using sql.Services;
 using System.Text;
 using Dapper;
 using sql.Models;
@@ -17,8 +18,11 @@ namespace sql.Repositories
     {
         private readonly DBmanager _dbManager;
 
-        public AdminActionLogRepository(DBmanager dbManager)
+        private readonly TaiwanClock _clock;
+
+        public AdminActionLogRepository(DBmanager dbManager, TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _dbManager = dbManager;
         }
 
@@ -52,7 +56,7 @@ namespace sql.Repositories
                     entry.TargetId,
                     // 空白原因存成 NULL（Dapper 會把 null 轉成資料庫的 NULL）。
                     Reason = string.IsNullOrWhiteSpace(entry.Reason) ? null : entry.Reason,
-                    CreatedAt = RepositorySqlHelper.GetTaiwanTime()
+                    CreatedAt = _clock.Now
                 });
         }
 

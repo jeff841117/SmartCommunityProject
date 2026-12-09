@@ -17,15 +17,19 @@ namespace sql.Controllers
         private readonly FutureReservationPlanningService _futureReservationPlanningService;
         private readonly CurrentUserService _currentUserService;
 
+        private readonly TaiwanClock _clock;
+
         public EquipmentController(
             ILogger<EquipmentController> logger,
             EquipmentService equipmentService,
             ReservationService reservationService,
             QueueService queueService,
             FutureReservationPlanningService futureReservationPlanningService,
-            CurrentUserService currentUserService)
+            CurrentUserService currentUserService,
+            TaiwanClock clock)
             : base(currentUserService)
         {
+            _clock = clock;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _logger = logger;
             _equipmentService = equipmentService;
             _reservationService = reservationService;
@@ -87,7 +91,7 @@ namespace sql.Controllers
             }
 
             var fileBytes = _reservationService.ExportReservationDashboardAsCsv(filter);
-            var fileName = $"reservation-dashboard-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+            var fileName = $"reservation-dashboard-{_clock.Now:yyyyMMdd-HHmmss}.csv";
             return File(fileBytes, "text/csv; charset=utf-8", fileName);
         }
 
@@ -121,7 +125,7 @@ namespace sql.Controllers
             }
 
             var fileBytes = _reservationService.ExportEquipmentReservationChainAsCsv(equipmentId);
-            var fileName = $"equipment-chain-{equipmentId}-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+            var fileName = $"equipment-chain-{equipmentId}-{_clock.Now:yyyyMMdd-HHmmss}.csv";
             return File(fileBytes, "text/csv; charset=utf-8", fileName);
         }
 
@@ -897,7 +901,7 @@ namespace sql.Controllers
                         CanReserve = false,
                         IsFull = false,
                         Message = "檢查失敗: " + userMessage,
-                        ServerTaiwanTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                        ServerTaiwanTime = _clock.Now.ToString("yyyy-MM-dd HH:mm:ss")
                     }));
             }
         }

@@ -56,11 +56,15 @@ namespace sql.Repositories
         private readonly EquipmentStateNotifier _equipmentStateNotifier;
         private readonly QueueProcessingCoordinator _queueProcessingCoordinator;
 
+        private readonly TaiwanClock _clock;
+
         public ReservationRepository(
             DBmanager dbManager,
             EquipmentStateNotifier equipmentStateNotifier,
-            QueueProcessingCoordinator queueProcessingCoordinator)
+            QueueProcessingCoordinator queueProcessingCoordinator,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _dbManager = dbManager;
             _equipmentStateNotifier = equipmentStateNotifier;
             _queueProcessingCoordinator = queueProcessingCoordinator;
@@ -84,7 +88,7 @@ namespace sql.Repositories
                 // 否則兩個請求會同時看到「還有空位」或「這個人還沒預約」，造成超賣或重複預約。
                 using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId);
 
-                var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
+                var taiwanTime = _clock.Now;
 
                 // 先擋掉重複預約，避免同一個人反覆建立相同設備的使用中資料。
                 if (HasActiveReservationForSameEquipment(equipmentId, userKey))
@@ -198,7 +202,7 @@ namespace sql.Repositories
                 // 未來預約一樣是「先推算容量、再寫入」，同一台設備要排隊執行，避免兩人同時訂走最後一個名額。
                 using var equipmentLock = EquipmentLock.Acquire(_dbManager, request.EquipmentId);
 
-                var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
+                var taiwanTime = _clock.Now;
                 var reservedStartTime = reservationDate.ToDateTime(slotStartTime);
                 var reservedEndTime = reservedStartTime.AddMinutes(equipment.AvailableTime);
                 var latestStartTime = reservationDate.ToDateTime(TimeOnly.MinValue).Add(equipment.CloseTime).AddMinutes(-equipment.AvailableTime);
@@ -347,13 +351,12 @@ namespace sql.Repositories
             // 讀取和更新之間，背景服務可能已把未來預約轉成使用中。沒有這個條件，
             // 會把使用中的紀錄改成已取消，卻因為 currentStatus 是舊值而不觸發補位，人數算錯。
             // 狀態已變時影響 0 筆、回傳 false，使用者重新整理後再取消即可。
-            // 注意：這裡沿用改寫前的 DateTime.Now（伺服器時間），不是台灣時間；正式站主機就在台灣時區，所以結果相同。
             var rowsAffected = connection.Execute(
                 "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id AND Status = @CurrentStatus",
                 new
                 {
                     Status = (int)ReservationStatus.Cancelled,
-                    EndTime = DateTime.Now,
+                    EndTime = _clock.Now,
                     Id = reservationId,
                     CurrentStatus = (int)currentStatus
                 });
@@ -393,10 +396,9 @@ namespace sql.Repositories
 
             var equipmentId = result.Value;
 
-            // 和取消一樣沿用改寫前的 DateTime.Now。
             var rowsAffected = connection.Execute(
                 "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id",
-                new { Status = (int)ReservationStatus.Completed, EndTime = DateTime.Now, Id = reservationId });
+                new { Status = (int)ReservationStatus.Completed, EndTime = _clock.Now, Id = reservationId });
             if (rowsAffected <= 0)
             {
                 return false;
@@ -423,6 +425,7 @@ namespace sql.Repositories
 
             var equipmentId = result.Value;
 
+            var endedAt = _clock.Now;
             var rowsAffected = connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status,
@@ -434,8 +437,8 @@ namespace sql.Repositories
                 new
                 {
                     Status = (int)ReservationStatus.Completed,
-                    EndTime = RepositorySqlHelper.GetTaiwanTime(),
-                    ActualEndTime = RepositorySqlHelper.GetTaiwanTime(),
+                    EndTime = endedAt,          // 兩個欄位用同一個時間點，避免差幾微秒
+                    ActualEndTime = endedAt,
                     EndedByType = 2, // 2 = 管理者結束
                     EndedByUserId = managerUserId, // null 會存成資料庫的 NULL
                     Id = reservationId
@@ -489,7 +492,7 @@ namespace sql.Repositories
                     scheduledStatuses.ScheduledStatus,
                     scheduledStatuses.ScheduledQueueExpectedStatus,
                     Status = (int)ReservationStatus.Cancelled,
-                    CancelledAt = RepositorySqlHelper.GetTaiwanTime(),
+                    CancelledAt = _clock.Now,
                     CancelReason = "管理者於後台取消未來預約",
                     CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
                     Id = reservationId
@@ -676,7 +679,7 @@ namespace sql.Repositories
                             {
                                 CompletedStatus = (int)ReservationStatus.Completed,
                                 InProgressStatus = (int)ReservationStatus.InProgress,
-                                EndTime = RepositorySqlHelper.GetTaiwanTime(),
+                                EndTime = _clock.Now,
                                 Id = reservation.Id
                             });
                         if (updated == 0)
@@ -1003,7 +1006,7 @@ namespace sql.Repositories
             DateTime reservedEndTime,
             int? excludeReservationId = null)
         {
-            var currentTaiwanTime = RepositorySqlHelper.GetTaiwanTime();
+            var currentTaiwanTime = _clock.Now;
             var minutesUntilStart = Math.Max(0, (int)(reservedStartTime - currentTaiwanTime).TotalMinutes);
 
             var currentUsers = GetCurrentUsers(equipment.Id);
@@ -1084,7 +1087,7 @@ namespace sql.Repositories
         // 會同時把 ReservationId / QueueType 寫進去，讓之後排到時能回頭更新同一筆預約。
         private int AddToWaitingQueue(SqlConnection connection, byte equipmentId, string userKey, int? reservationId, int queueType)
         {
-            var queueTime = RepositorySqlHelper.GetTaiwanTime();
+            var queueTime = _clock.Now;
 
             var queueCount = connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
@@ -1222,7 +1225,7 @@ namespace sql.Repositories
                 return RescheduleEvaluationResult.Fail("新的預約時段格式不正確");
             }
 
-            var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
+            var taiwanTime = _clock.Now;
             var reservedStartTime = reservationDate.ToDateTime(slotStartTime);
             var reservedEndTime = reservedStartTime.AddMinutes(equipment.AvailableTime);
             var latestStartTime = reservationDate.ToDateTime(TimeOnly.MinValue)
@@ -1324,7 +1327,7 @@ namespace sql.Repositories
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
                 WHERE r.Status = @Status
                   AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime",
-                new { Status = (int)ReservationStatus.InProgress, CurrentTime = RepositorySqlHelper.GetTaiwanTime() }).ToList();
+                new { Status = (int)ReservationStatus.InProgress, CurrentTime = _clock.Now }).ToList();
         }
 
         // 未來預約查詢的原始資料列（還沒做風險估算）。
@@ -1416,7 +1419,7 @@ namespace sql.Repositories
             }
         }
 
-        private static List<DueScheduledReservationInfo> GetDueScheduledReservations(SqlConnection connection)
+        private List<DueScheduledReservationInfo> GetDueScheduledReservations(SqlConnection connection)
         {
             // WHERE 已排除 ReservedStartTime 為 NULL 的資料，所以對應到不可空的 DateTime 沒有問題。
             return connection.Query<DueScheduledReservationInfo>(@"
@@ -1430,7 +1433,7 @@ namespace sql.Repositories
                 {
                     ScheduledStatus = (int)ReservationStatus.Scheduled,
                     ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
-                    CurrentTime = RepositorySqlHelper.GetTaiwanTime()
+                    CurrentTime = _clock.Now
                 }).ToList();
         }
 
@@ -1458,9 +1461,9 @@ namespace sql.Repositories
         }
 
         // 只有「仍是未來預約狀態」的紀錄才轉成使用中；回傳是否真的有更新。
-        private static bool PromoteScheduledReservationToInProgress(SqlConnection connection, int reservationId)
+        private bool PromoteScheduledReservationToInProgress(SqlConnection connection, int reservationId)
         {
-            var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
+            var taiwanTime = _clock.Now;
 
             return connection.Execute(@"
                 UPDATE Reservations

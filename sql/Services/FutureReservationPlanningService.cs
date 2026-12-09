@@ -14,11 +14,15 @@ namespace sql.Services
         private readonly ReservationRepository _reservationRepository;
         private readonly QueueRepository _queueRepository;
 
+        private readonly TaiwanClock _clock;
+
         public FutureReservationPlanningService(
             EquipmentService equipmentService,
             ReservationRepository reservationRepository,
-            QueueRepository queueRepository)
+            QueueRepository queueRepository,
+            TaiwanClock? clock = null)
         {
+            _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
             _equipmentService = equipmentService;
             _reservationRepository = reservationRepository;
             _queueRepository = queueRepository;
@@ -42,7 +46,7 @@ namespace sql.Services
                 throw new BusinessRuleException("設備不存在");
             }
 
-            var currentTaiwanTime = RepositorySqlHelper.GetTaiwanTime();
+            var currentTaiwanTime = _clock.Now;
             var targetDate = reservationDate ?? DateOnly.FromDateTime(currentTaiwanTime);
             var targetDateTime = targetDate.ToDateTime(TimeOnly.MinValue);
 
@@ -113,7 +117,7 @@ namespace sql.Services
 
         private FutureReservationForecast BuildForecast(Equipment equipment, DateTime reservedStartTime, DateTime reservedEndTime)
         {
-            var currentTaiwanTime = RepositorySqlHelper.GetTaiwanTime();
+            var currentTaiwanTime = _clock.Now;
             var minutesUntilStart = Math.Max(0, (int)(reservedStartTime - currentTaiwanTime).TotalMinutes);
 
             var currentUsers = _queueRepository.GetCurrentUsers(equipment.Id);

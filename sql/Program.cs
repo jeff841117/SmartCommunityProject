@@ -98,6 +98,10 @@ builder.Services.AddScoped<QueueRepository>();                  //排隊
 
 // 目前登入者資訊統一由這個 Service 整理。 註冊目前使用者、設備通知、排隊協調與密碼重設寄信等業務服務
 builder.Services.AddScoped<CurrentUserService>();               //取得目前登入者資訊
+// 台灣時間來源：TimeProvider 是 .NET 內建的時間抽象，TaiwanClock 負責換算成台灣時間（見 Services/TaiwanClock.cs）。
+// 兩者都是單例；測試時可以換成假的 TimeProvider 來指定「現在」。
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TaiwanClock>();
 builder.Services.AddScoped<EquipmentStateNotifier>();           //通知設備狀態變化
 builder.Services.AddScoped<QueueProcessingCoordinator>();       //協調排隊流程或排隊邏輯
 builder.Services.AddScoped<PasswordResetEmailBridge>();         //串接密碼重設寄信流程
