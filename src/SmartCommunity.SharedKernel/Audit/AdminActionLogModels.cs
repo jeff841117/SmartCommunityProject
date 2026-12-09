@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.SharedKernel.Audit
 {
     // 這是寫入資料庫用的管理者操作紀錄模型。
     public class AdminActionLogEntry

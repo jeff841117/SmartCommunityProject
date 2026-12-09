@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SharedKernel：各模組共用的基礎元件（台灣時鐘、資料庫連線、API 回應格式、業務例外、稽核紀錄）。
+       規則：這個專案不可以參照 Web 或任何模組，只能被它們參照（架構測試會檢查）。
+       之後新增共用元件時，確認它真的跟業務模組無關，再放進來。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- DBmanager 用到 IConfiguration；用共享框架而不是個別套件，版本跟網站一致。 -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+  </ItemGroup>
+
+</Project>

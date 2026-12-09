@@ -1,4 +1,4 @@
-﻿namespace sql.Models
+﻿namespace SmartCommunity.SharedKernel.Api
 {
     // 這個工廠類的目的，是把 Controller 常見的 JSON 回應集中管理。
     // 以前每個 action 都自己 new 一份 Success / Message / Data，

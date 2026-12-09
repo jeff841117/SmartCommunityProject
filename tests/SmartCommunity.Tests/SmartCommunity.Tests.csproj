@@ -19,6 +19,11 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="SmartCommunity.SharedKernel.Api" />
+    <Using Include="SmartCommunity.SharedKernel.Audit" />
+    <Using Include="SmartCommunity.SharedKernel.Data" />
+    <Using Include="SmartCommunity.SharedKernel.Time" />
+    <Using Include="SmartCommunity.SharedKernel.Users" />
   </ItemGroup>
 
   <ItemGroup>

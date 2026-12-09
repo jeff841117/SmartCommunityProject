@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
 
-namespace sql.Models
+namespace SmartCommunity.SharedKernel.Data
 {
     public class DBmanager
     {
