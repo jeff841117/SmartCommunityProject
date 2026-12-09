@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace SmartCommunity.SharedKernel.Audit
 {
@@ -10,9 +12,14 @@ namespace SmartCommunity.SharedKernel.Audit
     {
         private readonly AdminActionLogRepository _adminActionLogRepository;
 
-        public AdminActionLogService(AdminActionLogRepository adminActionLogRepository)
+        // 稽核紀錄寫入失敗要能在 log 裡被看見（Error 等級、附例外），所以用 ILogger 而不是 Console。
+        // 網站由 DI 注入；測試手動 new 時沒給就用 NullLogger（不輸出）。
+        private readonly ILogger<AdminActionLogService> _logger;
+
+        public AdminActionLogService(AdminActionLogRepository adminActionLogRepository, ILogger<AdminActionLogService>? logger = null)
         {
             _adminActionLogRepository = adminActionLogRepository;
+            _logger = logger ?? NullLogger<AdminActionLogService>.Instance;
         }
 
         public void LogForceEndUsage(int adminUserId, int reservationId)
@@ -116,7 +123,7 @@ namespace SmartCommunity.SharedKernel.Audit
             catch (Exception ex)
             {
                 // 寫日誌失敗時不要反過來中斷主要流程，但仍保留錯誤訊息方便追查。
-                Console.WriteLine($"寫入管理者操作紀錄失敗：{ex.Message}");
+                _logger.LogError(ex, "寫入管理者操作紀錄失敗（操作 {ActionType}，目標 {TargetType} {TargetId}）", entry.ActionType, entry.TargetType, entry.TargetId);
             }
         }
     }

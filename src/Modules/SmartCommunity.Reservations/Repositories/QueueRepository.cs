@@ -1,5 +1,7 @@
 ﻿using Dapper;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace SmartCommunity.Reservations
 {
@@ -34,12 +36,17 @@ namespace SmartCommunity.Reservations
 
         private readonly TaiwanClock _clock;
 
+        // 錯誤紀錄改用 ILogger（原因同 ReservationRepository）；測試手動 new 時沒給就用 NullLogger。
+        private readonly ILogger<QueueRepository> _logger;
+
         public QueueRepository(
             DBmanager dbManager,
             EquipmentStateNotifier equipmentStateNotifier,
-            TaiwanClock? clock = null)
+            TaiwanClock? clock = null,
+            ILogger<QueueRepository>? logger = null)
         {
             _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
+            _logger = logger ?? NullLogger<QueueRepository>.Instance;
             _dbManager = dbManager;
             _equipmentStateNotifier = equipmentStateNotifier;
         }
@@ -135,11 +142,11 @@ namespace SmartCommunity.Reservations
             catch (EquipmentBusyException)
             {
                 // 等不到鎖代表另一個請求正在處理同一台設備的補位，它會把該補的人補上，這次直接略過即可。
-                Console.WriteLine($"設備 {equipmentId} 正由其他請求處理排隊，略過本次補位");
+                _logger.LogInformation("設備 {EquipmentId} 正由其他請求處理排隊，略過本次補位", equipmentId);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"處理設備 {equipmentId} 排隊時發生錯誤: {ex.Message}");
+                _logger.LogError(ex, "處理設備 {EquipmentId} 排隊時發生錯誤", equipmentId);
             }
         }
 
