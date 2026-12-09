@@ -5,7 +5,7 @@
 ## 1. 基本建置
 
 ```powershell
-cd sql
+cd src/SmartCommunity.Web
 dotnet build
 ```
 
@@ -13,7 +13,7 @@ dotnet build
 - Build 成功
 - 無新增 error
 
-## 1-1. 自動化整合測試（tests/sql.Tests）
+## 1-1. 自動化整合測試（tests/SmartCommunity.Tests）
 
 驗證預約與排隊在「同時操作」時不會超賣、不會重複補位，忘記密碼不會洩漏帳號是否存在，以及資料庫 migration 可以從空資料庫建出完整結構。
 
@@ -23,10 +23,10 @@ dotnet build
 只需要安裝 .NET 10 SDK 與 SQL Server LocalDB，直接執行：
 
 ```powershell
-dotnet test tests/sql.Tests
+dotnet test tests/SmartCommunity.Tests
 ```
 
-第一次執行時會自動建立 LocalDB 資料庫 `sql_db_migration_tests`，並用網站同一套 migration 腳本（`sql/Database/Migrations`）建出結構，不需要任何正式資料庫的備份。
+第一次執行時會自動建立 LocalDB 資料庫 `sql_db_migration_tests`，並用網站同一套 migration 腳本（`src/SmartCommunity.Web/Database/Migrations`）建出結構，不需要任何正式資料庫的備份。
 要改連其他測試資料庫時，設定環境變數 `SQL_TEST_CONNECTION`（資料庫名稱一樣必須以 `_tests` 結尾）。
 另外，「從空資料庫執行 migration」測試每次會刪除並重建 `sql_db_fresh_migration_tests`，用來確認真的能從零建出結構；兩個資料庫都只在本機 LocalDB。
 
@@ -57,7 +57,7 @@ dotnet test tests/sql.Tests
 
 ```powershell
 $env:ConnectionStrings__Default = "Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=sql_db_migration_tests;Integrated Security=True;Encrypt=False;TrustServerCertificate=True;"
-dotnet run --project sql
+dotnet run --project src/SmartCommunity.Web
 ```
 
 ## 2. 本機啟動

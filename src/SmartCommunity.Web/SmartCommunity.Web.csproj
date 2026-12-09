@@ -4,6 +4,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 輸出名稱固定為 sql.dll：正式站用 pm2 執行「dotnet sql.dll」，專案檔改名後也不能變。 -->
+    <AssemblyName>sql</AssemblyName>
+    <!-- 命名空間暫時維持 sql.*，第 3 階段後續批次搬到各模組時再一起改成 SmartCommunity.*。 -->
+    <RootNamespace>sql</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,8 +28,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 資料庫 migration 腳本嵌入程式內，發佈時不用另外複製 .sql 檔（見 Database/DatabaseMigrator.cs）。 -->
-    <EmbeddedResource Include="Database\Migrations\*.sql" />
+    <!-- 資料庫 migration 腳本嵌入程式內，發佈時不用另外複製 .sql 檔（見 Database/DatabaseMigrator.cs）。
+         LogicalName 把資源名稱固定為 sql.Database.Migrations.檔名：DbUp 用這個名稱記錄哪些腳本跑過，
+         名稱不能跟著專案或資料夾改名而變，否則正式資料庫會重跑全部腳本（MigrationTests 會檢查）。 -->
+    <EmbeddedResource Include="Database\Migrations\*.sql" LogicalName="sql.Database.Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

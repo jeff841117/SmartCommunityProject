@@ -39,15 +39,15 @@
 
 本專案不使用 `.env`，而是使用：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 請先複製：
 
-- `sql/appsettings.LocalSecrets.example.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json`
 
 為：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 可設定項目包含：
 - Gmail SMTP / app password
@@ -60,7 +60,7 @@
 進入專案：
 
 ```powershell
-cd sql
+cd src/SmartCommunity.Web
 ```
 
 建置：

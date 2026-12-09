@@ -2,15 +2,15 @@
 
 本專案目前不使用 `.env` 啟動，而是使用本機私密設定檔：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 請先複製：
 
-- `sql/appsettings.LocalSecrets.example.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json`
 
 為：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 ## 目前用途
 
@@ -32,4 +32,4 @@
 
 ## 範例檔位置
 
-- `sql/appsettings.LocalSecrets.example.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json`

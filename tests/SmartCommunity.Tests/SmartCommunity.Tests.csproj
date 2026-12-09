@@ -22,7 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\sql\sql.csproj" />
+    <ProjectReference Include="..\..\src\SmartCommunity.Web\SmartCommunity.Web.csproj" />
   </ItemGroup>
 
 </Project>
