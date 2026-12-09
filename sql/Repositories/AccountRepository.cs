@@ -33,6 +33,8 @@ namespace sql.Repositories
             _dbManager = dbManager;
         }
 
+        // 注意：實際最多只回 100 筆（GetAccounts 會把每頁筆數限制在 100），不是真的「全部」。
+        // 要找特定帳號請用 GetAccountById / GetAccountByUserName。
         public List<account> GetAllAccounts()
         {
             return GetAccounts(new AccountManagementFilter
@@ -75,6 +77,17 @@ namespace sql.Repositories
                 Page = normalizedFilter.Page,
                 PageSize = normalizedFilter.PageSize
             };
+        }
+
+        // 用帳號編號查單一帳號；找不到回 null。
+        // 後台要對某個帳號做操作（例如停用）時用這個，不要從 GetAllAccounts 的清單裡找：那份清單有筆數上限。
+        public account? GetAccountById(int id)
+        {
+            using var connection = _dbManager.CreateConnection();
+            return connection.QueryFirstOrDefault<account>($@"
+                SELECT {AccountColumns}
+                FROM member
+                WHERE id = @id", new { id });
         }
 
         public account? GetAccountByUserName(string username)

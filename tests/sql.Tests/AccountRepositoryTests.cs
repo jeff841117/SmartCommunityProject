@@ -92,6 +92,15 @@ namespace sql.Tests
                 Assert.Equal("manager", byEmail.role);
                 Assert.False(byEmail.isActive);
 
+                // 用編號查：欄位與用帳號查到的一致；不存在回 null。
+                var byId = repository.GetAccountById(byEmail.id);
+                Assert.NotNull(byId);
+                Assert.Equal(prefix + "b", byId!.userName);
+                Assert.Equal(byEmail.email, byId.email);
+                Assert.Equal("manager", byId.role);
+                Assert.False(byId.isActive);
+                Assert.Null(repository.GetAccountById(-1));
+
                 Assert.Null(repository.GetAccountByUserName(prefix + "z"));
                 Assert.Null(repository.GetAccountByEmail(prefix + "z@example.invalid"));
             }
@@ -260,9 +269,12 @@ namespace sql.Tests
                 tooLarge.PageSize = 1000;
                 Assert.Equal(100, repository.GetAccounts(tooLarge).PageSize);
 
-                // GetAllAccounts 也找得到這三個帳號（測試庫帳號不會超過 500 筆時）
-                var everyone = repository.GetAllAccounts().Where(a => a.userName.StartsWith(prefix)).ToList();
-                Assert.Equal(3, everyone.Count);
+                // GetAllAccounts 實際就是「第 1 頁、每頁 100 筆、依 id 排序」，最多 100 筆。
+                // 不用它找剛建立的帳號：測試庫累積超過 100 個帳號時會找不到（找特定帳號請用 GetAccountById）。
+                var firstPage = repository.GetAccounts(new AccountManagementFilter { Page = 1, PageSize = 100 }).Items;
+                var everyone = repository.GetAllAccounts();
+                Assert.True(everyone.Count <= 100);
+                Assert.Equal(firstPage.Select(a => a.id), everyone.Select(a => a.id));
             }
             finally
             {

@@ -90,6 +90,70 @@ namespace sql.Tests
             Assert.Equal(HttpStatusCode.Unauthorized, (await SendWithCookie(memberCookie, "/api/reservations/me")).StatusCode);
         }
 
+        // 舊寫法從「全部帳號清單」找停用目標，但清單最多只有 100 筆，帳號超過 100 個後，
+        // 排在後面的帳號會被回「找不到要更新的帳號」。這裡先塞 101 個帳號，讓目標排在第 102 個以後。
+        [Fact]
+        public async Task 帳號超過100個時_仍能停用排在後面的帳號()
+        {
+            const string fillerPrefix = "fill_auth_";
+            using (var connection = new SqlConnection(TestDatabase.ConnectionString))
+            {
+                connection.Open();
+                using var command = new SqlCommand(@"
+                    DELETE FROM member WHERE userName LIKE 'fill[_]auth[_]%' OR userName = 'auth_test_far';
+                    INSERT INTO member(userName, password, age, email, phone, role, isActive)
+                    SELECT TOP 101 CONCAT(@Prefix, ROW_NUMBER() OVER (ORDER BY (SELECT NULL))), 'x', 30, NULL, NULL, 'user', 1
+                    FROM sys.all_objects;", connection);
+                command.Parameters.AddWithValue("@Prefix", fillerPrefix);
+                command.ExecuteNonQuery();
+            }
+
+            try
+            {
+                CreateAccount("auth_test_far", "user"); // 最後建立，id 最大
+                var targetId = GetUserId("auth_test_far");
+
+                var manager = NewClient();
+                await Login(manager, "auth_test_manager");
+                var toggle = await PostWithPageToken(manager, "/Home/Index", "/Home/ToggleAccountStatus", new Dictionary<string, string>
+                {
+                    ["id"] = targetId.ToString(),
+                    ["isActive"] = "false"
+                });
+
+                var json = await ReadJson(toggle);
+                Assert.True(json.GetProperty("success").GetBoolean(), json.ToString());
+                Assert.False(IsActive(targetId));
+            }
+            finally
+            {
+                using var connection = new SqlConnection(TestDatabase.ConnectionString);
+                connection.Open();
+                using var command = new SqlCommand(
+                    "DELETE FROM member WHERE userName LIKE 'fill[_]auth[_]%' OR userName = 'auth_test_far';", connection);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        [Fact]
+        public async Task 管理者不能停用自己的帳號()
+        {
+            var manager = NewClient();
+            await Login(manager, "auth_test_manager");
+            var managerId = GetUserId("auth_test_manager");
+
+            var toggle = await PostWithPageToken(manager, "/Home/Index", "/Home/ToggleAccountStatus", new Dictionary<string, string>
+            {
+                ["id"] = managerId.ToString(),
+                ["isActive"] = "false"
+            });
+
+            var json = await ReadJson(toggle);
+            Assert.False(json.GetProperty("success").GetBoolean());
+            Assert.Equal("不能停用目前登入中的帳號", json.GetProperty("message").GetString());
+            Assert.True(IsActive(managerId));
+        }
+
         // 直接在資料庫把管理者降級（例如 DBA 手動修改），快取過期後舊 Cookie 的管理權限要失效。
         // 這裡用新開的網站（快取是空的）模擬「快取已過期」。
         [Fact]

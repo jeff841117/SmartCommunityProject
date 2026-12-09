@@ -119,13 +119,15 @@ namespace sql.Controllers
             }
 
             var currentUser = GetCurrentUserInfo();
-            var targetUser = _accountService.GetAllAccounts().FirstOrDefault(user => user.id == id);
+            // 直接用編號查目標帳號。原本從 GetAllAccounts 清單裡找，但清單最多 100 筆，帳號一多就找不到後面的人。
+            var targetUser = _accountService.GetAccountById(id);
             if (targetUser == null)
             {
                 return Json(ApiResponseFactory.OperationFailure("找不到要更新的帳號"));
             }
 
-            if (!isActive && string.Equals(targetUser.userName, currentUser.UserName, StringComparison.OrdinalIgnoreCase))
+            // 用帳號編號判斷是不是自己（編號唯一且不會改，比比對帳號名稱更直接）。
+            if (!isActive && targetUser.id == currentUser.UserId)
             {
                 return Json(ApiResponseFactory.OperationFailure("不能停用目前登入中的帳號"));
             }
