@@ -1,3 +1,4 @@
+using Dapper;
 using Microsoft.Data.SqlClient;
 using sql.Models;
 
@@ -9,29 +10,23 @@ namespace sql.Repositories
     // 2. 後面若欄位調整，只要集中改少數地方
     internal static class RepositorySqlHelper
     {
+        // 讀設備用的 SQL。故意用 SELECT *：舊資料表若還沒有 EquipmentCategory 欄位，
+        // Dapper 找不到對應欄位就不會覆寫，Equipment 會保留預設值「場館」，前台篩選不會因此失敗。
+        public const string SelectEquipmentSql = "SELECT * FROM Equipment";
+
+        // connection 可以是已開啟（其他 Repository 在同一條連線裡接著查）或未開啟（Dapper 會自己開關）。
         public static Equipment? GetEquipmentById(SqlConnection connection, byte equipmentId)
         {
-            using var cmd = new SqlCommand("SELECT * FROM Equipment WHERE Id = @Id", connection);
-            cmd.Parameters.AddWithValue("@Id", equipmentId);
-
-            using var reader = cmd.ExecuteReader();
-            if (!reader.Read())
-            {
-                return null;
-            }
-
-            return MapEquipment(reader);
+            return connection.QuerySingleOrDefault<Equipment>(
+                SelectEquipmentSql + " WHERE Id = @Id",
+                new { Id = equipmentId });
         }
 
         public static int GetCurrentUsers(SqlConnection connection, byte equipmentId)
         {
-            using var cmd = new SqlCommand(
+            return connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM Reservations WHERE EquipmentId = @EquipmentId AND Status = @Status",
-                connection);
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            return Convert.ToInt32(cmd.ExecuteScalar());
+                new { EquipmentId = equipmentId, Status = (int)ReservationStatus.InProgress });
         }
 
         // 這一輪把等待中的名單也收進 helper，
@@ -85,37 +80,6 @@ namespace sql.Repositories
             {
                 return DateTime.UtcNow.AddHours(8);
             }
-        }
-
-        public static Equipment MapEquipment(SqlDataReader reader)
-        {
-            return new Equipment
-            {
-                Id = reader.GetByte(reader.GetOrdinal("Id")),
-                equipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                MaxUsers = reader.GetByte(reader.GetOrdinal("MaxUsers")),
-                AvailableTime = reader.GetInt16(reader.GetOrdinal("AvailableTime")),
-                OpenTime = reader.GetTimeSpan(reader.GetOrdinal("OpenTime")),
-                CloseTime = reader.GetTimeSpan(reader.GetOrdinal("CloseTime")),
-                // 舊資料表還沒補欄位時，先預設成「場館」，
-                // 讓前台篩選與顯示不會因為缺欄位直接失敗。
-                EquipmentCategory = HasColumn(reader, "EquipmentCategory")
-                    ? reader.GetString(reader.GetOrdinal("EquipmentCategory"))
-                    : "場館"
-            };
-        }
-
-        private static bool HasColumn(SqlDataReader reader, string columnName)
-        {
-            for (var i = 0; i < reader.FieldCount; i++)
-            {
-                if (string.Equals(reader.GetName(i), columnName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
     }
 }
