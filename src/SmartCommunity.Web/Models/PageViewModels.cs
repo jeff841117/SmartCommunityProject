@@ -117,11 +117,8 @@
 
     public static class AccountDisplayHelper
     {
-        public static bool IsManagerRole(string? role)
-        {
-            return string.Equals(role, "manager", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase);
-        }
+        // 規則本身定義在 SharedKernel 的 UserRoles，這裡轉呼叫，既有呼叫端不用改。
+        public static bool IsManagerRole(string? role) => UserRoles.IsManagerRole(role);
 
         public static string GetRoleText(string? role)
         {

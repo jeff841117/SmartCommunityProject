@@ -1,4 +1,4 @@
-﻿namespace sql.Models
+﻿namespace SmartCommunity.SharedKernel.Api
 {
     // 這個類別專門把例外訊息翻成比較適合給前端或使用者看的文字。
     // 新手可以把它理解成「技術錯誤 -> 使用者語言」的轉接器。

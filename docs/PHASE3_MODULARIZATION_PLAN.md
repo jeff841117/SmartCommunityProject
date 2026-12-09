@@ -75,6 +75,13 @@ tests/
 
 搬入：`TaiwanClock`、`DBmanager`、`ApiOperationResponse` 與 `ApiResponseFactory`、`BusinessRuleException`、`ApiExceptionTranslator`、稽核紀錄（`AdminActionLog*` 的 Model / Repository / Service）。
 
+另外把 `CurrentUser`（目前登入者的純資料類別）與角色規則 `UserRoles` 搬進 SharedKernel：預約模組要用它，又不能參照 Web 或 Identity。
+依賴 HttpContext 的 `CurrentUserService` 留在 Web。
+
+稽核紀錄的取捨：`AdminActionType` 列舉含預約專用的操作類型，仍放在 SharedKernel，當作全站共用的稽核目錄
+（若獨立成模組，預約模組就得參照它，違反「模組不互相參照」）。代價是新模組要寫稽核時得改 SharedKernel 的列舉與顯示文字；
+第 4 階段模組變多時，可改成「操作類型只是整數，各模組自訂數值區段（例如預約 1～99、快遞 100～199）並註冊自己的顯示名稱」。
+
 **完成標準**：`SharedKernel` 不參照任何模組或 `Web`；既有測試全部通過；煙霧測試正常。
 
 ### 3-3 Identity 模組

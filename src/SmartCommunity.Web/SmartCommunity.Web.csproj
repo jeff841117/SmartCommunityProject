@@ -35,6 +35,19 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\SmartCommunity.SharedKernel\SmartCommunity.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- SharedKernel 的命名空間全專案通用，用全域 using 省得每個檔案都加（見 src/SmartCommunity.SharedKernel）。 -->
+    <Using Include="SmartCommunity.SharedKernel.Api" />
+    <Using Include="SmartCommunity.SharedKernel.Audit" />
+    <Using Include="SmartCommunity.SharedKernel.Data" />
+    <Using Include="SmartCommunity.SharedKernel.Time" />
+    <Using Include="SmartCommunity.SharedKernel.Users" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="dbup-sqlserver" Version="7.2.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />

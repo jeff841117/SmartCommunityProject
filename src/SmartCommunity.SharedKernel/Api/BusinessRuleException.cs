@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.SharedKernel.Api
 {
     // BusinessRuleException：違反業務規則時丟出的例外，訊息是寫給使用者看的中文。
     //

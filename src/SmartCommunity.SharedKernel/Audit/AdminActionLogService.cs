@@ -1,8 +1,6 @@
 using System.Text;
-using sql.Models;
-using sql.Repositories;
 
-namespace sql.Services
+namespace SmartCommunity.SharedKernel.Audit
 {
     // 這個 Service 專門負責管理者操作紀錄。
     // 1. 在成功操作後寫入日誌

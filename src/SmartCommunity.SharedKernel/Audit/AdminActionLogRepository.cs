@@ -1,9 +1,9 @@
-using sql.Services;
+using SmartCommunity.SharedKernel.Data;
+using SmartCommunity.SharedKernel.Time;
 using System.Text;
 using Dapper;
-using sql.Models;
 
-namespace sql.Repositories
+namespace SmartCommunity.SharedKernel.Audit
 {
     // 管理者操作紀錄 Repository 的責任很單純：
     // 1. 寫入操作紀錄

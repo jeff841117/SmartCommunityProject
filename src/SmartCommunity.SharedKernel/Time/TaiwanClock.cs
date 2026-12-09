@@ -1,4 +1,4 @@
-namespace sql.Services
+namespace SmartCommunity.SharedKernel.Time
 {
     // TaiwanClock：全站唯一的「現在幾點（台灣時間）」來源。
     //
