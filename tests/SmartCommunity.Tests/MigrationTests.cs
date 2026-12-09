@@ -45,6 +45,38 @@ namespace sql.Tests
             Assert.Equal(appliedAfterFirstRun, CountAppliedScripts(connectionString));
         }
 
+        // 正式資料庫 dbo.SchemaVersions 已經記錄的腳本名稱（DbUp 用「嵌入資源名稱」判斷腳本跑過沒）。
+        // 這些名稱一旦改變，正式資料庫會把所有腳本當成新的再跑一次，所以專案搬家、改名後也必須完全一樣。
+        // 名稱由 csproj 的 LogicalName 固定；新增 migration 時把新名稱加到清單最後即可。
+        private static readonly string[] AppliedScriptNames =
+        {
+            "sql.Database.Migrations.0001_Baseline.sql",
+            "sql.Database.Migrations.0002_CleanLegacyEquipmentData.sql",
+            "sql.Database.Migrations.0003_NormalizeMemberRole.sql",
+            "sql.Database.Migrations.0004_AddMemberAuthVersion.sql",
+            "sql.Database.Migrations.0005_AddMemberUniqueIndexes.sql"
+        };
+
+        [Fact]
+        public void migration嵌入資源名稱_和正式資料庫已記錄的名稱完全相同()
+        {
+            var resourceNames = typeof(DatabaseMigrator).Assembly
+                .GetManifestResourceNames()
+                .Where(name => name.Contains(".Database.Migrations.", StringComparison.Ordinal))
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
+
+            // 已上線的腳本一份都不能改名或消失；之後新增的腳本也要沿用同一個前綴。
+            Assert.Equal(AppliedScriptNames, resourceNames.Take(AppliedScriptNames.Length));
+            Assert.All(resourceNames, name => Assert.StartsWith("sql.Database.Migrations.", name));
+        }
+
+        [Fact]
+        public void 網站組件名稱維持sql_正式站用dotnet_sql_dll啟動()
+        {
+            Assert.Equal("sql", typeof(DatabaseMigrator).Assembly.GetName().Name);
+        }
+
         private static int CountAppliedScripts(string connectionString)
         {
             using var connection = new SqlConnection(connectionString);

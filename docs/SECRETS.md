@@ -6,19 +6,19 @@
 
 這個專案目前不是用 `.env` 當主要秘密設定來源，而是使用：
 
-- `sql/appsettings.json`
-- `sql/appsettings.LocalSecrets.example.json`
-- `sql/appsettings.LocalSecrets.json`（本機自行建立，不進版控）
+- `src/SmartCommunity.Web/appsettings.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`（本機自行建立，不進版控）
 
 ## 2. 建議做法
 
 先複製：
 
-- `sql/appsettings.LocalSecrets.example.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json`
 
 建立成本機檔案：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 主要放：
 
@@ -59,7 +59,7 @@
 
 目前 `.gitignore` 還沒有明確列出：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 這是值得補上的地方。
 

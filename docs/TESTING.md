@@ -6,18 +6,18 @@
 
 截至目前為止：
 
-- 已有 `xUnit` 整合測試專案 `tests/sql.Tests`，涵蓋預約與排隊的並行規則（見下方 1-1）
+- 已有 `xUnit` 整合測試專案 `tests/SmartCommunity.Tests`，涵蓋預約與排隊的並行規則（見下方 1-1）
 - `.github/workflows` 目前沒有 CI 測試流程
 - 專案目錄中存在多份 smoke test log
 
 例如：
 
-- `sql/account_layer_smoketest.log`
-- `sql/login_layer_smoketest.log`
-- `sql/observer_smoketest.log`
-- `sql/future-planning-smoke-stdout.log`
+- `src/SmartCommunity.Web/account_layer_smoketest.log`
+- `src/SmartCommunity.Web/login_layer_smoketest.log`
+- `src/SmartCommunity.Web/observer_smoketest.log`
+- `src/SmartCommunity.Web/future-planning-smoke-stdout.log`
 
-## 1-1. 自動化整合測試（tests/sql.Tests）
+## 1-1. 自動化整合測試（tests/SmartCommunity.Tests）
 
 驗證預約與排隊在「同時操作」時不會超賣、不會重複補位，以及帳號查詢不會反覆修改資料表結構。
 
@@ -34,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File tests\setup-test-database.ps1
 執行測試：
 
 ```powershell
-dotnet test tests/sql.Tests
+dotnet test tests/SmartCommunity.Tests
 ```
 
 要改連其他測試資料庫時，設定環境變數 `SQL_TEST_CONNECTION`。
@@ -51,7 +51,7 @@ dotnet test tests/sql.Tests
 
 ```powershell
 $env:ConnectionStrings__Default = "Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=sql_db_phase1_tests;Integrated Security=True;Encrypt=False;TrustServerCertificate=True;"
-dotnet run --project sql
+dotnet run --project src/SmartCommunity.Web
 ```
 
 ## 2. 代表什麼意思
@@ -93,7 +93,7 @@ dotnet run --project sql
 ### 啟動驗證
 
 ```powershell
-cd sql
+cd src/SmartCommunity.Web
 dotnet build
 dotnet run
 ```

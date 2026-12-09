@@ -34,7 +34,8 @@ C:\inetpub\jeffsideproject
 也可以使用 CLI：
 
 ```powershell
-dotnet publish -c Release -o C:\inetpub\jeffsideproject
+# 在 repo 根目錄執行；專案在 src/SmartCommunity.Web，輸出仍是 sql.dll（pm2 啟動指令不用改）
+dotnet publish src/SmartCommunity.Web/SmartCommunity.Web.csproj -c Release -o C:\inetpub\jeffsideproject
 ```
 
 ---

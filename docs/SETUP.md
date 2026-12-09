@@ -33,7 +33,7 @@
 連線字串由專案內部設定提供。  
 若你要改成自己的資料庫，請同步調整：
 
-- `sql/Models/DBmanager.cs`
+- `src/SmartCommunity.Web/Models/DBmanager.cs`
 - 或你自己的本機 secrets / 設定方式
 
 ---
@@ -42,11 +42,11 @@
 
 請複製這個檔案：
 
-- [sql/appsettings.LocalSecrets.example.json](../sql/appsettings.LocalSecrets.example.json)
+- [src/SmartCommunity.Web/appsettings.LocalSecrets.example.json](../src/SmartCommunity.Web/appsettings.LocalSecrets.example.json)
 
 建立為：
 
-- `sql/appsettings.LocalSecrets.json`
+- `src/SmartCommunity.Web/appsettings.LocalSecrets.json`
 
 這個檔案**不要進版控**，主要放：
 
@@ -60,7 +60,7 @@
 切到專案目錄：
 
 ```powershell
-cd sql
+cd src/SmartCommunity.Web
 ```
 
 建置：
@@ -121,10 +121,10 @@ Python 腳本存在不代表已啟用寄信。預設的 `appsettings.json` 與
 目前 `Program.cs` 使用 `AppContext.BaseDirectory` 作為設定根目錄，因此
 `appsettings.LocalSecrets.json` 必須放在實際執行的 `sql.dll` 同一個目錄：
 
-- 本機 Debug 執行：`sql/bin/Debug/net8.0/appsettings.LocalSecrets.json`
+- 本機 Debug 執行：`src/SmartCommunity.Web/bin/Debug/net8.0/appsettings.LocalSecrets.json`
 - 發佈後執行：實際發佈目錄內的 `appsettings.LocalSecrets.json`
 
-請參考 `sql/appsettings.LocalSecrets.example.json` 建立私密設定，填入自己的
+請參考 `src/SmartCommunity.Web/appsettings.LocalSecrets.example.json` 建立私密設定，填入自己的
 `SenderEmail` 與 Gmail 應用程式密碼（`SenderPassword`），並將 `EnablePythonBridge`
 設為 `true`。`PythonExecutable` 必須是執行網站的帳號可使用的 Python；必要時填入
 Python 執行檔的完整路徑。設定完成後重新啟動該測試站，再驗證實際收信。

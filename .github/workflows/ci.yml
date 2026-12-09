@@ -49,13 +49,13 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: 還原套件
-        run: dotnet restore sql.sln
+        run: dotnet restore SmartCommunity.sln
 
       - name: 建置
-        run: dotnet build sql.sln --configuration Release --no-restore
+        run: dotnet build SmartCommunity.sln --configuration Release --no-restore
 
       - name: 整合測試
         env:
           # 測試資料庫名稱必須以 _tests 結尾（TestDatabase 會檢查），第一次連線時自動建立並跑 migration。
           SQL_TEST_CONNECTION: Server=localhost,1433;Initial Catalog=sql_db_ci_tests;User Id=sa;Password=${{ env.SA_PASSWORD }};Encrypt=False;TrustServerCertificate=True;Max Pool Size=200;
-        run: dotnet test tests/sql.Tests --configuration Release --no-build --logger "console;verbosity=normal"
+        run: dotnet test tests/SmartCommunity.Tests --configuration Release --no-build --logger "console;verbosity=normal"

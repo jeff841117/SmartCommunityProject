@@ -1,8 +1,8 @@
 ﻿# 資料庫腳本說明
 
-> **2026-12 起，資料庫結構改由 `sql/Database/Migrations` 管理（DbUp）。**
+> **2026-12 起，資料庫結構改由 `src/SmartCommunity.Web/Database/Migrations` 管理（DbUp）。**
 > 網站啟動時會自動依序執行尚未執行過的腳本，執行紀錄存在資料庫的 `dbo.SchemaVersions` 表。
-> 要修改資料庫結構，請在 `sql/Database/Migrations` 新增一份編號更大的腳本（例如 `0004_AddParcelTable.sql`），不要再手動執行本資料夾的腳本。
+> 要修改資料庫結構，請在 `src/SmartCommunity.Web/Database/Migrations` 新增一份編號更大的腳本（例如 `0004_AddParcelTable.sql`），不要再手動執行本資料夾的腳本。
 > 本資料夾保留作為歷史紀錄。
 
 ## 目前狀態補充（2026-05）

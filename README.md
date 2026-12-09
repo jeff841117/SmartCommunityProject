@@ -89,7 +89,7 @@ flowchart LR
 最小啟動方式：
 
 ```powershell
-cd sql
+cd src/SmartCommunity.Web
 dotnet build
 dotnet run
 ```

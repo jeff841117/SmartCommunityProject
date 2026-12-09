@@ -5,9 +5,15 @@
 *.suo
 *.log
 test-*.log
-
+# 以下用 **/ 開頭，不綁定網站專案的資料夾位置（第 3 階段專案搬到 src/ 之後仍然有效）。
+**/RuntimeLogs/
+**/runtime-test-logs/
 # 寄信與資料庫私密設定僅保留本機，包含建置與發佈目錄內的副本。
 **/appsettings.LocalSecrets.json
 
+
 # 本機整合測試用資料庫檔案與測試帳號（不進版控）
 .testdb/
+
+# 網站執行時產生的 DataProtection 加密金鑰與執行資料（敏感，不進版控）
+App_Data/
