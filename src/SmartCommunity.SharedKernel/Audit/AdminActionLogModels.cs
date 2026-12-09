@@ -74,72 +74,15 @@ namespace SmartCommunity.SharedKernel.Audit
         WaitingQueue = 2
     }
 
+    // 顯示用的對照：查詢頁、CSV 匯出都透過這裡把數字轉成中文。實際對照表在 AdminActionCatalog。
     public static class AdminActionLogDisplayHelper
     {
-        public static string GetActionTypeText(int actionType)
-        {
-            return actionType switch
-            {
-                (int)AdminActionType.ForceEndUsage => "強制結束使用",
-                (int)AdminActionType.ForceCancelScheduledReservation => "取消未來預約",
-                (int)AdminActionType.ForceRescheduleScheduledReservation => "調整未來預約時段",
-                (int)AdminActionType.ForceCancelQueue => "移除排隊紀錄",
-                _ => "未知操作"
-            };
-        }
+        public static string GetActionTypeText(int actionType) => AdminActionCatalog.GetActionText(actionType);
 
-        public static string GetTargetTypeText(int targetType)
-        {
-            return targetType switch
-            {
-                (int)AdminActionTargetType.Reservation => "預約",
-                (int)AdminActionTargetType.WaitingQueue => "排隊",
-                _ => "未知目標"
-            };
-        }
+        public static string GetTargetTypeText(int targetType) => AdminActionCatalog.GetTargetText(targetType);
 
-        public static List<AdminActionFilterOption> GetActionTypeOptions()
-        {
-            return
-            [
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionType.ForceEndUsage,
-                    Text = GetActionTypeText((int)AdminActionType.ForceEndUsage)
-                },
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionType.ForceCancelScheduledReservation,
-                    Text = GetActionTypeText((int)AdminActionType.ForceCancelScheduledReservation)
-                },
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionType.ForceRescheduleScheduledReservation,
-                    Text = GetActionTypeText((int)AdminActionType.ForceRescheduleScheduledReservation)
-                },
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionType.ForceCancelQueue,
-                    Text = GetActionTypeText((int)AdminActionType.ForceCancelQueue)
-                }
-            ];
-        }
+        public static List<AdminActionFilterOption> GetActionTypeOptions() => AdminActionCatalog.GetActionOptions();
 
-        public static List<AdminActionFilterOption> GetTargetTypeOptions()
-        {
-            return
-            [
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionTargetType.Reservation,
-                    Text = GetTargetTypeText((int)AdminActionTargetType.Reservation)
-                },
-                new AdminActionFilterOption
-                {
-                    Value = (int)AdminActionTargetType.WaitingQueue,
-                    Text = GetTargetTypeText((int)AdminActionTargetType.WaitingQueue)
-                }
-            ];
-        }
+        public static List<AdminActionFilterOption> GetTargetTypeOptions() => AdminActionCatalog.GetTargetOptions();
     }
 }

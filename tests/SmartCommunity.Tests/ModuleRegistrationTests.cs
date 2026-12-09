@@ -30,6 +30,7 @@ namespace SmartCommunity.Tests
             typeof(EquipmentService), typeof(ReservationService), typeof(QueueService), typeof(FutureReservationPlanningService),
             // Identity
             typeof(AccountRepository), typeof(PasswordResetEmailBridge), typeof(AccountService),
+            typeof(HouseholdRepository), typeof(HouseholdService), typeof(IHouseholdDirectory),
             // Web
             typeof(SmartCommunity.Web.Services.CurrentUserService)
         };
@@ -44,6 +45,14 @@ namespace SmartCommunity.Tests
             var a = first.ServiceProvider.GetRequiredService(serviceType);
             Assert.Same(a, first.ServiceProvider.GetRequiredService(serviceType));
             Assert.NotSame(a, second.ServiceProvider.GetRequiredService(serviceType));
+        }
+
+        [Fact]
+        public void 戶別查詢介面和HouseholdService是同一個物件()
+        {
+            // 其他模組透過 IHouseholdDirectory 查戶別；同一個請求內要拿到同一份 HouseholdService，不會各自建立一份。
+            using var scope = _factory.Services.CreateScope();
+            Assert.Same(scope.ServiceProvider.GetRequiredService<HouseholdService>(), scope.ServiceProvider.GetRequiredService<IHouseholdDirectory>());
         }
 
         [Fact]

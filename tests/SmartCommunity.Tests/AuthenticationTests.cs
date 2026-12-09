@@ -234,7 +234,9 @@ namespace SmartCommunity.Tests
                 (manager, "/Equipment/ReservationDashboard"),
                 (manager, "/Home/Index"),
                 (manager, "/Home/addAccount"),
-                (manager, "/Home/AdminActionLogs")
+                (manager, "/Home/AdminActionLogs"),
+                (manager, "/Households/Index"),
+                (manager, "/Households/Mine")
             };
 
             var checkedForms = 0;

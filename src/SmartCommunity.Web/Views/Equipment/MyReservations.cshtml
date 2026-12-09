@@ -19,28 +19,7 @@
     <div class="modal fade portal-modal" id="confirmModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog"><div class="modal-content"><div class="modal-header bg-warning"><h5 class="modal-title">請確認</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p id="confirmMessage" class="mb-0"></p></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button type="button" class="btn btn-warning" id="confirmAction">確認</button></div></div></div></div>
 
     <div class="portal-shell">
-        <aside class="portal-sidebar">
-            <div class="portal-brand">
-                <h1>智能社區系統</h1>
-                <p>會員預約紀錄</p>
-            </div>
-            <nav class="portal-nav">
-                @if (Model.IsManager)
-                {
-                    <span class="portal-nav-title">管理功能</span>
-                    <a class="portal-nav-link" href="/Home/Index">帳戶管理</a>
-                    <a class="portal-nav-link" href="/Equipment/Index">設備管理</a>
-                    <a class="portal-nav-link" href="/Equipment/ReservationDashboard">預約與排隊總覽</a>
-                    <a class="portal-nav-link" href="/Home/AdminActionLogs">管理者操作紀錄</a>
-                }
-
-                <div class="portal-nav-group">
-                    <span class="portal-nav-title">會員功能</span>
-                    <a class="portal-nav-link" href="/Equipment/Reservation">預約設備</a>
-                    <a class="portal-nav-link is-active" href="/Equipment/MyReservations">我的預約</a>
-                </div>
-            </nav>
-        </aside>
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("my-reservations", "會員預約紀錄", Model.IsManager))" />
 
         <main class="portal-main">
             <div class="portal-topbar">

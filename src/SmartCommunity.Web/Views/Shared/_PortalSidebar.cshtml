@@ -1,0 +1,26 @@
+@model SmartCommunity.Web.Models.PortalSidebarModel
+@* 共用側邊欄：項目與順序定義在 Models/PortalNavigation.cs，這裡只負責畫出來並標示目前所在頁面。 *@
+<aside class="portal-sidebar">
+    <div class="portal-brand">
+        <h1>@PortalNavigation.BrandName</h1>
+        <p>@Model.Subtitle</p>
+    </div>
+    <nav class="portal-nav">
+        @if (Model.ShowManagerSection)
+        {
+            <span class="portal-nav-title">管理功能</span>
+            @foreach (var item in PortalNavigation.ManagerItems)
+            {
+                <a class="portal-nav-link @(item.Key == Model.ActiveKey ? "is-active" : null)" href="@item.Href">@item.Text</a>
+            }
+        }
+
+        <div class="portal-nav-group">
+            <span class="portal-nav-title">會員功能</span>
+            @foreach (var item in PortalNavigation.MemberItems)
+            {
+                <a class="portal-nav-link @(item.Key == Model.ActiveKey ? "is-active" : null)" href="@item.Href">@item.Text</a>
+            }
+        </div>
+    </nav>
+</aside>

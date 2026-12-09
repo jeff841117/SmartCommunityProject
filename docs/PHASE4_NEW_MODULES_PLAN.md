@@ -19,8 +19,10 @@
 - 住戶／房號放在 **Identity** 模組（帳號本來就在這裡）。
 - 公告、快遞、帳單各自建立新專案：`src/Modules/SmartCommunity.Announcements`、`SmartCommunity.Parcels`、`SmartCommunity.Billing`。
 - 新模組只能參照 SharedKernel（`ArchitectureTests` 會自動掃到新專案）。
-- 其他模組需要「目前登入者是哪一戶」時，從 SharedKernel 的 `CurrentUser` 取得 `HouseholdId`，不直接參照 Identity。
-- 需要「戶別清單、戶別名稱」時，透過 SharedKernel 定義的介面（暫名 `IHouseholdDirectory`）查詢，由 Identity 實作。
+- 其他模組需要「目前登入者是哪一戶」或「戶別清單、戶別名稱」時，透過 SharedKernel 的 `IHouseholdDirectory`（`SmartCommunity.SharedKernel.Households`）查詢，由 Identity 的 `HouseholdService` 實作，不直接參照 Identity。
+  - `GetHouseholdOfUser(userId)`：用 `CurrentUser.UserId` 查目前登入者所屬的戶（未綁定時是 null）。
+  - `GetActiveHouseholds()`：啟用中的戶別，依棟別、樓層（地下樓層在前）、門牌排序，給下拉選單用。
+  - 沒有把 `HouseholdId` 放進 `CurrentUser`：戶別可能被管理員隨時調整，每次從資料庫查才不會用到登入當下的舊值。
 
 ### 2.2 每個模組的完成標準
 
@@ -34,7 +36,7 @@
 
 ### 2.3 管理者操作紀錄的編號區段
 
-目前 `AdminActionType` 是一個 enum（1～4 是預約）。第 4 階段改成各模組自訂數值區段，並註冊自己的顯示名稱：
+操作類型與目標類型改由 SharedKernel 的 `AdminActionCatalog` 登記中文名稱（預約的 1～4 已內建）。各模組用自己的數值區段，在模組註冊時呼叫 `AdminActionCatalog.RegisterAction / RegisterTarget`（範例：`HouseholdAuditCodes.RegisterNames()`），寫入紀錄用 `AdminActionLogService.LogAction(...)`：
 
 | 模組 | 操作類型 | 目標類型 |
 |---|---|---|
@@ -49,9 +51,11 @@
 ### 2.4 側邊欄順序（固定，不隨頁面變動）
 
 - 管理功能：帳戶管理、**住戶管理**、設備管理、預約與排隊總覽、**公告管理**、**快遞管理**、**帳單管理**、管理者操作紀錄
-- 會員功能：**社區公告**、預約設備、我的預約、**我的快遞**、**我的帳單**
+- 會員功能：**社區公告**、預約設備、我的預約、**我的住戶**、**我的快遞**、**我的帳單**
 
 每個模組完成時才把它的項目加進側邊欄，不先放空連結。
+
+側邊欄已抽成共用的 `Views/Shared/_PortalSidebar.cshtml`，項目與順序集中在 `Models/PortalNavigation.cs`：新增模組只要在 `ManagerItems` 或 `MemberItems` 的正確位置加一行。`HouseholdApiTests` 會檢查每一頁的側邊欄連結順序都相同，新增項目時記得更新它的期望值。
 
 ## 3. 模組一：住戶／房號（Identity）
 
@@ -65,7 +69,7 @@
   - 新增、編輯、停用戶別。
   - 把帳號加入或移出某一戶，指定戶長。
   - 依棟別、門牌、是否有成員篩選。
-- **前台**：會員在頁首或「我的資料」看得到自己的戶別；同一戶的成員名單只有戶長和管理員看得到。
+- **前台**：會員在「我的住戶」頁（`/Households/Mine`）看得到自己的戶別與身分；同一戶的成員名單只有戶長和管理員看得到（戶長看到的名單不含電子郵箱與手機）。
 - **註冊流程**：第一版不變，新帳號註冊後是「未綁定」，由管理員綁定。
 
 ### 資料表（草稿）
@@ -159,7 +163,7 @@
 
 ## 9. 進度
 
-- [ ] 模組一：住戶／房號
+- [x] 模組一：住戶／房號（`0006_AddHouseholds.sql`、`Identity/Households`、`/Households/Index`、`/Households/Mine`、`/api/households`）
 - [ ] 模組二：公告
 - [ ] 模組三：快遞
 - [ ] 模組四：帳單

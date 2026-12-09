@@ -1,0 +1,39 @@
+/* 住戶管理頁、我的住戶頁的少量樣式；版型與元件沿用 portal-shell.css。 */
+
+/* 加入成員：輸入框佔滿剩下的寬度，按鈕固定在右邊；手機上自動換行。 */
+.household-add-member input {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+/* 我的住戶：戶別名稱放大顯示。 */
+.household-label {
+    font-size: 1.75rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+.household-member-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.household-member-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.household-member-list li:last-child {
+    border-bottom: none;
+}
+
+/* 住戶表格的欄位都很短（戶別、帳號、狀態、按鈕）：不折行，手機上放不下時整張表格在框內左右捲動，
+   不會把「A 棟 5F-2」或操作按鈕擠成好幾行。要套到其他表格時，加上 household-table 類別即可。 */
+.household-table td {
+    white-space: nowrap;
+}

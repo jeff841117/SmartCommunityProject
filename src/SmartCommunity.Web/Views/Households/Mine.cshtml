@@ -1,0 +1,80 @@
+@model SmartCommunity.Web.Models.MyHouseholdPageViewModel
+@{
+    ViewData["Title"] = "我的住戶";
+    Layout = "";
+    var household = Model.Household;
+}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@ViewData["Title"]</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="~/css/portal-shell.css" rel="stylesheet" asp-append-version="true">
+    <link href="~/css/households.css" rel="stylesheet" asp-append-version="true">
+</head>
+<body class="portal-body">
+    <div class="portal-shell">
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("my-household", "會員住戶資料", Model.IsManager))" />
+
+        <main class="portal-main">
+            <div class="portal-topbar">
+                <div class="portal-topbar-title">
+                    <h1>我的住戶</h1>
+                    <p>查看自己所屬的戶別；戶長可以看到同一戶的成員。</p>
+                </div>
+                <div class="portal-user-panel">
+                    <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
+                </div>
+            </div>
+
+            <div class="portal-content">
+                @if (!household.HasHousehold)
+                {
+                    <section class="portal-panel">
+                        <h2 class="portal-section-title">尚未綁定戶別</h2>
+                        <p class="portal-section-subtitle mb-0">你的帳號還沒有加入任何一戶。請聯絡管理室，由管理員把你的帳號加入所屬的戶別。</p>
+                    </section>
+                }
+                else
+                {
+                    <div class="portal-grid two">
+                        <section class="portal-panel">
+                            <p class="portal-section-subtitle mb-1">所屬戶別</p>
+                            <div class="household-label">@household.Label</div>
+                            <p class="mt-3 mb-0">
+                                身分：
+                                <span class="portal-badge @(household.IsHouseholdHead ? "portal-badge-info" : "portal-badge-success")">@(household.IsHouseholdHead ? "戶長" : "成員")</span>
+                            </p>
+                        </section>
+
+                        <section class="portal-panel">
+                            <h2 class="portal-section-title">同戶成員</h2>
+                            @if (household.CanSeeMembers)
+                            {
+                                <ul class="household-member-list">
+                                    @foreach (var member in household.Members)
+                                    {
+                                        <li>
+                                            <span>@member.UserName</span>
+                                            <span class="portal-badge @(member.IsHouseholdHead ? "portal-badge-info" : "portal-badge-success")">@(member.IsHouseholdHead ? "戶長" : "成員")</span>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                            else
+                            {
+                                <p class="portal-section-subtitle mb-0">成員名單只有戶長看得到。若資料有誤，請聯絡戶長或管理室。</p>
+                            }
+                        </section>
+                    </div>
+                }
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
