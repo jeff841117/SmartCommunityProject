@@ -33,40 +33,24 @@ namespace sql.Repositories
         // 讓像 notifier 這種非 repository 元件也能安全重用同一套查詢。
         public static List<WaitingQueue> GetWaitingQueue(SqlConnection connection, byte equipmentId)
         {
-            var queue = new List<WaitingQueue>();
-
-            using var cmd = new SqlCommand(
-                "SELECT * FROM WaitingQueue WHERE EquipmentId = @EquipmentId ORDER BY QueueTime",
-                connection);
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                queue.Add(new WaitingQueue
-                {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    QueueTime = reader.GetDateTime(reader.GetOrdinal("QueueTime")),
-                    Position = reader.GetInt32(reader.GetOrdinal("Position"))
-                });
-            }
-
-            return queue;
+            // 只取畫面通知需要的 5 個欄位，和改寫前一致（ReservationId / QueueType / QueueStatus 不填）。
+            return connection.Query<WaitingQueue>(
+                "SELECT Id, EquipmentId, UserId, QueueTime, Position FROM WaitingQueue WHERE EquipmentId = @EquipmentId ORDER BY QueueTime",
+                new { EquipmentId = equipmentId }).ToList();
         }
 
         public static void InsertReservation(SqlConnection connection, Reservation reservation)
         {
-            using var cmd = new SqlCommand(
+            connection.Execute(
                 "INSERT INTO Reservations (EquipmentId, UserId, StartTime, ReservationTime, Status) VALUES (@EquipmentId, @UserId, @StartTime, @ReservationTime, @Status)",
-                connection);
-            cmd.Parameters.AddWithValue("@EquipmentId", reservation.EquipmentId);
-            cmd.Parameters.AddWithValue("@UserId", reservation.UserId);
-            cmd.Parameters.AddWithValue("@StartTime", reservation.StartTime);
-            cmd.Parameters.AddWithValue("@ReservationTime", reservation.ReservationTime);
-            cmd.Parameters.AddWithValue("@Status", (int)reservation.Status);
-            cmd.ExecuteNonQuery();
+                new
+                {
+                    reservation.EquipmentId,
+                    reservation.UserId,
+                    reservation.StartTime,
+                    reservation.ReservationTime,
+                    Status = (int)reservation.Status // 列舉明確轉成 int，和資料表欄位型別一致
+                });
         }
 
         public static DateTime GetTaiwanTime()
