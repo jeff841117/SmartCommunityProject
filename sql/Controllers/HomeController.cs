@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using sql.Models;
 using sql.Services;
 
@@ -173,19 +174,23 @@ namespace sql.Controllers
                 isActive = true
             };
 
-            var created = _accountService.CreateAccount(user);
-            return Json(created
-                ? ApiResponseFactory.OperationSuccess("新增帳號成功")
-                : ApiResponseFactory.OperationFailure("新增帳號失敗"));
+            // 重複帳號 / email 等檢查與訊息都在 AccountService.CreateAccount，前台註冊共用同一套。
+            return Json(_accountService.CreateAccount(user));
         }
 
         [HttpPost]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]   // 公開註冊：同一個 IP 每分鐘最多 10 次（與登入共用額度），避免被大量灌帳號
         public IActionResult addAccount(AddAccountFormViewModel form)
         {
             // 公開註冊：不檢查登入身分；表單仍受全站 CSRF 驗證保護。
             if (!ModelState.IsValid)
             {
-                form.ErrorMessage = "請確認表單欄位是否填寫正確";
+                // 顯示第一個欄位錯誤（例如「帳號最多 20 個字元」），讓使用者知道要改哪裡。
+                form.ErrorMessage = ModelState.Values
+                    .SelectMany(v => v.Errors)
+                    .Select(e => e.ErrorMessage)
+                    .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message))
+                    ?? "請確認表單欄位是否填寫正確";
                 return View(form);
             }
 
@@ -201,9 +206,9 @@ namespace sql.Controllers
             };
 
             var created = _accountService.CreateAccount(user);
-            if (!created)
+            if (!created.Success)
             {
-                form.ErrorMessage = "新增帳號失敗";
+                form.ErrorMessage = created.Message;   // 例如「這個帳號名稱已經有人使用，請換一個。」
                 return View(form);
             }
 

@@ -15,7 +15,12 @@ namespace sql.Models
 
     public class AddAccountFormViewModel
     {
+        // 長度上限對應 member 資料表的欄位長度（userName varchar(20)、email nvarchar(100)、phone nvarchar(20)）。
+        // 在表單驗證就先擋下，使用者會看到「最多幾個字」，而不是資料庫寫入失敗後的籠統訊息。
+        // 之後若放寬資料表欄位長度，這裡的數字要一起改。
         [Required(ErrorMessage = "請輸入帳號")]
+        [StringLength(20, ErrorMessage = "帳號最多 20 個字元")]
+        [RegularExpression(@"^[!-~]+$", ErrorMessage = "帳號只能使用英文字母、數字與半形符號，不能有空白")]
         public string UserName { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "請輸入密碼")]
@@ -26,8 +31,10 @@ namespace sql.Models
         public double Age { get; set; }
 
         [EmailAddress(ErrorMessage = "請輸入正確的電子郵箱格式")]
+        [StringLength(100, ErrorMessage = "電子郵箱最多 100 個字元")]
         public string Email { get; set; } = string.Empty;
 
+        [StringLength(20, ErrorMessage = "電話最多 20 個字元")]
         public string Phone { get; set; } = string.Empty;
 
         public string ErrorMessage { get; set; } = string.Empty;
