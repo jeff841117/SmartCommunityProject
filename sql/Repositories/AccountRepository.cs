@@ -202,7 +202,7 @@ namespace sql.Repositories
 
             if (command.ExecuteNonQuery() == 0)
             {
-                throw new Exception("找不到要更新密碼的帳號。");
+                throw new BusinessRuleException("找不到要更新密碼的帳號。");
             }
         }
 
@@ -251,7 +251,7 @@ namespace sql.Repositories
 
             if (command.ExecuteNonQuery() == 0)
             {
-                throw new Exception("找不到要更新的帳號。");
+                throw new BusinessRuleException("找不到要更新的帳號。");
             }
         }
 
@@ -269,7 +269,7 @@ namespace sql.Repositories
 
             if (command.ExecuteNonQuery() == 0)
             {
-                throw new Exception("找不到要更新狀態的帳號。");
+                throw new BusinessRuleException("找不到要更新狀態的帳號。");
             }
         }
 

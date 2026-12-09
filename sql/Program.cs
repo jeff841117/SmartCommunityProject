@@ -112,6 +112,8 @@ builder.Services.AddScoped<FutureReservationPlanningService>();
 // 背景服務：固定時間檢查是否有過期預約需要自動結束。 
 builder.Services.AddHostedService<ExpiredReservationCheckerService>();
 // 忘記密碼寄信改在背景處理（見 PasswordResetEmailQueue 的說明）。佇列整個網站共用一份，所以是 Singleton。
+// 全域例外處理：API / AJAX 請求發生未處理的例外時，回傳統一格式的 JSON，不外洩例外原文（見 GlobalExceptionHandler）。
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<PasswordResetEmailQueue>();
 builder.Services.AddHostedService<PasswordResetEmailWorker>();
 
@@ -146,35 +148,15 @@ if (app.Configuration.GetValue("Database:RunMigrationsOnStartup", true))
 // 設定請求處理管線。 非開發環境啟用統一錯誤頁與 HSTS，避免暴露詳細錯誤並強制使用 HTTPS
 if (!app.Environment.IsDevelopment())                               //判斷目前不是開發環境
 {
-    app.UseExceptionHandler("/Home/Error");                         //發生未處理錯誤時，轉到 /Home/Error
     app.UseHsts();                                                  //啟用 HTTP Strict Transport Security
 }
 
-// 全域例外處理：避免錯誤直接炸到使用者畫面上。 全域攔截未處理例外，記錄錯誤後依請求型態回傳 JSON 或導向錯誤頁
-app.Use(async (context, next) =>
-{
-    try
-    {
-        await next();
-    }
-    catch (Exception ex)
-    {
-        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
-        logger.LogError(ex, "發生未處理的異常");
+// 全域例外處理（所有環境都啟用，取代原本手寫的 try/catch 中介軟體）：
+// - API / AJAX 請求：由 GlobalExceptionHandler 回傳統一 JSON；業務規則錯誤回 400 + 原訊息，其他回 500 + 通用訊息。
+// - 一般頁面：導到 /Home/Error 中文錯誤頁。
+// 舊的手寫中介軟體把所有例外都回 500「系統發生錯誤」，連「設備不存在」這種使用者可以理解的錯誤也看不到，所以移除。
+app.UseExceptionHandler("/Home/Error");
 
-        if (context.Request.Path.StartsWithSegments("/api") ||
-            context.Request.Headers["X-Requested-With"] == "XMLHttpRequest")
-        {
-            context.Response.StatusCode = 500;
-            context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync("{\"success\":false,\"message\":\"系統發生錯誤\"}");
-        }
-        else
-        {
-            context.Response.Redirect("/Home/Error");
-        }
-    }
-});
 //  .NET 內建的流水線關卡（通常順序不能排錯）
 app.UseHttpsRedirection();  // 強制走 HTTPS
 app.UseStaticFiles();       // 讓網站可以直接提供 wwwroot 內的 CSS、JS、圖片等靜態檔

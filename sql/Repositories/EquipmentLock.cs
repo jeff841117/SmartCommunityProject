@@ -168,7 +168,7 @@ namespace sql.Repositories
 
     // 等不到設備鎖時丟出的例外。獨立成一個型別，呼叫端才能精準辨識，
     // 不會和 SqlClient 等框架丟出的 InvalidOperationException（英文訊息）混在一起。
-    public sealed class EquipmentBusyException : Exception
+    public sealed class EquipmentBusyException : BusinessRuleException
     {
         public EquipmentBusyException()
             : base("目前使用人數較多，請稍後再試。")

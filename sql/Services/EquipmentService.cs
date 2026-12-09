@@ -85,17 +85,17 @@ namespace sql.Services
         {
             if (!isCreate && equipment.Id <= 0)
             {
-                throw new ArgumentException("設備編號格式錯誤。");
+                throw new BusinessRuleException("設備編號格式錯誤。");
             }
 
             if (string.IsNullOrWhiteSpace(equipment.equipmentName))
             {
-                throw new ArgumentException("請輸入設備名稱。");
+                throw new BusinessRuleException("請輸入設備名稱。");
             }
 
             if (equipment.equipmentName.Length > 100)
             {
-                throw new ArgumentException("設備名稱不可超過 100 個字元。");
+                throw new BusinessRuleException("設備名稱不可超過 100 個字元。");
             }
 
             if (string.IsNullOrWhiteSpace(equipment.EquipmentCategory))
@@ -105,22 +105,22 @@ namespace sql.Services
 
             if (!AllowedCategories.Contains(equipment.EquipmentCategory))
             {
-                throw new ArgumentException("設備種類僅支援場館、場地或其他。");
+                throw new BusinessRuleException("設備種類僅支援場館、場地或其他。");
             }
 
             if (equipment.MaxUsers < 1)
             {
-                throw new ArgumentException("同時上限人數至少需為 1。");
+                throw new BusinessRuleException("同時上限人數至少需為 1。");
             }
 
             if (equipment.AvailableTime < 1 || equipment.AvailableTime > 1440)
             {
-                throw new ArgumentException("可使用時間需介於 1 到 1440 分鐘之間。");
+                throw new BusinessRuleException("可使用時間需介於 1 到 1440 分鐘之間。");
             }
 
             if (equipment.OpenTime >= equipment.CloseTime)
             {
-                throw new ArgumentException("開放時間必須早於關閉時間。");
+                throw new BusinessRuleException("開放時間必須早於關閉時間。");
             }
         }
     }
