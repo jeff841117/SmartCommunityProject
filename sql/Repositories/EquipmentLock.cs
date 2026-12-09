@@ -1,3 +1,4 @@
+using Dapper;
 using Microsoft.Data.SqlClient;
 using sql.Models;
 using System.Collections.Concurrent;
@@ -90,21 +91,21 @@ namespace sql.Repositories
             {
                 connection.Open();
 
-                using var command = new SqlCommand("sp_getapplock", connection)
-                {
-                    CommandType = CommandType.StoredProcedure,
-                    CommandTimeout = LockTimeoutMilliseconds / 1000 + 5
-                };
-                command.Parameters.AddWithValue("@Resource", GetResourceName(equipmentId));
-                command.Parameters.AddWithValue("@LockMode", "Exclusive");
-                command.Parameters.AddWithValue("@LockOwner", "Session");
-                command.Parameters.AddWithValue("@LockTimeout", LockTimeoutMilliseconds);
-                var returnValue = command.Parameters.Add("@ReturnValue", SqlDbType.Int);
-                returnValue.Direction = ParameterDirection.ReturnValue;
-                command.ExecuteNonQuery();
+                // 預存程序的「回傳值」要用 DynamicParameters 的 ReturnValue 方向才拿得到。
+                var parameters = new DynamicParameters();
+                parameters.Add("@Resource", GetResourceName(equipmentId));
+                parameters.Add("@LockMode", "Exclusive");
+                parameters.Add("@LockOwner", "Session");
+                parameters.Add("@LockTimeout", LockTimeoutMilliseconds);
+                parameters.Add("@ReturnValue", dbType: DbType.Int32, direction: ParameterDirection.ReturnValue);
+                connection.Execute(
+                    "sp_getapplock",
+                    parameters,
+                    commandType: CommandType.StoredProcedure,
+                    commandTimeout: LockTimeoutMilliseconds / 1000 + 5); // 比鎖的等待時間多 5 秒，避免指令先逾時
 
                 // sp_getapplock 回傳 0 或 1 代表成功；負數代表逾時、死結或錯誤。
-                if ((int)returnValue.Value < 0)
+                if (parameters.Get<int>("@ReturnValue") < 0)
                 {
                     throw new EquipmentBusyException();
                 }
@@ -140,13 +141,10 @@ namespace sql.Repositories
 
             try
             {
-                using var command = new SqlCommand("sp_releaseapplock", _connection)
-                {
-                    CommandType = CommandType.StoredProcedure
-                };
-                command.Parameters.AddWithValue("@Resource", GetResourceName(_equipmentId));
-                command.Parameters.AddWithValue("@LockOwner", "Session");
-                command.ExecuteNonQuery();
+                _connection.Execute(
+                    "sp_releaseapplock",
+                    new { Resource = GetResourceName(_equipmentId), LockOwner = "Session" },
+                    commandType: CommandType.StoredProcedure);
             }
             catch (SqlException)
             {
