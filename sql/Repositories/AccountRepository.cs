@@ -1,12 +1,31 @@
-﻿using Microsoft.Data.SqlClient;
+﻿using Dapper;
 using sql.Models;
 
 namespace sql.Repositories
 {
-    // AccountRepository 專門處理 member 資料表的讀寫。
-    // 這裡會順手做舊資料相容，例如補欄位、補預設值、擴充密碼欄位長度。
+    // AccountRepository 專門處理 member 資料表（帳號）與 PasswordResetCodes（重設密碼驗證碼）的讀寫。
+    //
+    // 已改用 Dapper：
+    // - 查詢結果依「欄位名稱 = 屬性名稱」（不分大小寫）自動轉成 account / PasswordResetCodeRecord。
+    // - 可為 NULL 的欄位（email、phone、role）在 SQL 裡就用 ISNULL 換成預設值（見 AccountColumns），
+    //   讓「NULL 讀出來變成什麼」寫在 SQL 一眼看得到，不依賴模型屬性的初始值。
+    // - 參數直接傳匿名物件，Dapper 一律參數化；C# 的 null 會轉成資料庫的 NULL。
+    // - Dapper 遇到未開啟的連線會自己開關，所以單一查詢不用手動 Open。
+    // 之後若帳號多了新欄位：在 account 模型加屬性，並把欄位補進 AccountColumns 與 INSERT / UPDATE。
     public class AccountRepository
     {
+        // 帳號查詢共用的欄位清單（GetAccounts、GetAccountByUserName、GetAccountByEmail）。
+        // NULL 的預設值和舊版手寫映射相同：email / phone → 空字串、role → user。
+        private const string AccountColumns = @"
+                    id,
+                    userName,
+                    password,
+                    age,
+                    ISNULL(email, N'') AS email,
+                    ISNULL(phone, N'') AS phone,
+                    ISNULL(role, N'user') AS role,
+                    isActive";
+
         private readonly DBmanager _dbManager;
 
         public AccountRepository(DBmanager dbManager)
@@ -26,37 +45,28 @@ namespace sql.Repositories
         public AccountManagementQueryResult GetAccounts(AccountManagementFilter filter)
         {
             var normalizedFilter = NormalizeFilter(filter);
-            var items = new List<account>();
-
-            using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
             var whereParts = BuildWhereParts(normalizedFilter);
             var whereClause = whereParts.Count == 0
                 ? string.Empty
                 : " WHERE " + string.Join(" AND ", whereParts);
+            var parameters = BuildFilterParameters(normalizedFilter);
 
-            using var countCommand = new SqlCommand($"SELECT COUNT(*) FROM member{whereClause}", connection);
-            FillFilterParameters(countCommand, normalizedFilter);
-            var totalCount = Convert.ToInt32(countCommand.ExecuteScalar());
+            using var connection = _dbManager.CreateConnection();
+            connection.Open(); // 總數與資料兩個查詢共用同一條連線
 
-            using var command = new SqlCommand($@"
-                SELECT id, userName, password, age, email, phone, role, isActive
+            var totalCount = connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM member{whereClause}", parameters);
+
+            // 注意：這裡的 PageSize 是「修正後」的值（NormalizeFilter 會把 500 限制成 100），
+            // 所以 GetAllAccounts 實際一次最多拿 100 筆，和改寫前的行為一致。
+            parameters.Add("offset", (normalizedFilter.Page - 1) * normalizedFilter.PageSize);
+            parameters.Add("pageSize", normalizedFilter.PageSize);
+
+            var items = connection.Query<account>($@"
+                SELECT {AccountColumns}
                 FROM member
                 {whereClause}
                 ORDER BY id
-                OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY",
-                connection);
-
-            FillFilterParameters(command, normalizedFilter);
-            command.Parameters.AddWithValue("@offset", (normalizedFilter.Page - 1) * normalizedFilter.PageSize);
-            command.Parameters.AddWithValue("@pageSize", normalizedFilter.PageSize);
-
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                items.Add(MapAccount(reader));
-            }
+                OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY", parameters).ToList();
 
             return new AccountManagementQueryResult
             {
@@ -70,64 +80,40 @@ namespace sql.Repositories
         public account? GetAccountByUserName(string username)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
-                SELECT TOP 1 id, userName, password, age, email, phone, role, isActive
+            return connection.QueryFirstOrDefault<account>($@"
+                SELECT TOP 1 {AccountColumns}
                 FROM member
-                WHERE userName = @userName", connection);
-            command.Parameters.AddWithValue("@userName", username);
-
-            using var reader = command.ExecuteReader();
-            return reader.Read() ? MapAccount(reader) : null;
+                WHERE userName = @userName", new { userName = username });
         }
 
         public account? GetAccountByEmail(string email)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
-                SELECT TOP 1 id, userName, password, age, email, phone, role, isActive
+            return connection.QueryFirstOrDefault<account>($@"
+                SELECT TOP 1 {AccountColumns}
                 FROM member
-                WHERE email = @email", connection);
-            command.Parameters.AddWithValue("@email", email);
-
-            using var reader = command.ExecuteReader();
-            return reader.Read() ? MapAccount(reader) : null;
+                WHERE email = @email", new { email });
         }
 
         public PasswordResetCodeRecord? GetLatestPasswordResetCode(string email, string code)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            return connection.QueryFirstOrDefault<PasswordResetCodeRecord>(@"
                 SELECT TOP 1 Id, UserId, Email, Code, ExpiredAt, UsedAt, Status
                 FROM PasswordResetCodes
                 WHERE Email = @email AND Code = @code
-                ORDER BY Id DESC", connection);
-            command.Parameters.AddWithValue("@email", email);
-            command.Parameters.AddWithValue("@code", code);
-
-            using var reader = command.ExecuteReader();
-            return reader.Read() ? MapPasswordResetCode(reader) : null;
+                ORDER BY Id DESC", new { email, code });
         }
 
         public void CancelActivePasswordResetCodes(int userId, string email)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 UPDATE PasswordResetCodes
                 SET Status = 4
                 WHERE UserId = @userId
                   AND Email = @email
-                  AND Status = 1", connection);
-            command.Parameters.AddWithValue("@userId", userId);
-            command.Parameters.AddWithValue("@email", email);
-            command.ExecuteNonQuery();
+                  AND Status = 1", new { userId, email });
         }
 
         // 只作廢「某一組」驗證碼（背景寄信失敗時使用）。
@@ -136,72 +122,48 @@ namespace sql.Repositories
         public void CancelPasswordResetCode(int userId, string code)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 UPDATE PasswordResetCodes
                 SET Status = 4
                 WHERE UserId = @userId
                   AND Code = @code
-                  AND Status = 1", connection);
-            command.Parameters.AddWithValue("@userId", userId);
-            command.Parameters.AddWithValue("@code", code);
-            command.ExecuteNonQuery();
+                  AND Status = 1", new { userId, code });
         }
 
         public void CreatePasswordResetCode(PasswordResetCodeRecord resetCode)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 INSERT INTO PasswordResetCodes(UserId, Email, Code, ExpiredAt, UsedAt, Status)
-                VALUES(@userId, @email, @code, @expiredAt, @usedAt, @status)", connection);
-            command.Parameters.AddWithValue("@userId", resetCode.UserId);
-            command.Parameters.AddWithValue("@email", resetCode.Email);
-            command.Parameters.AddWithValue("@code", resetCode.Code);
-            command.Parameters.AddWithValue("@expiredAt", resetCode.ExpiredAt);
-            command.Parameters.AddWithValue("@usedAt", resetCode.UsedAt ?? (object)DBNull.Value);
-            command.Parameters.AddWithValue("@status", resetCode.Status);
-            command.ExecuteNonQuery();
+                VALUES(@UserId, @Email, @Code, @ExpiredAt, @UsedAt, @Status)", resetCode);
         }
 
         public void MarkPasswordResetCodeAsExpired(int id)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-            using var command = new SqlCommand("UPDATE PasswordResetCodes SET Status = 3 WHERE Id = @id", connection);
-            command.Parameters.AddWithValue("@id", id);
-            command.ExecuteNonQuery();
+            connection.Execute("UPDATE PasswordResetCodes SET Status = 3 WHERE Id = @id", new { id });
         }
 
         public void MarkPasswordResetCodeAsVerified(int id)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 UPDATE PasswordResetCodes
                 SET Status = 2,
                     UsedAt = GETDATE()
-                WHERE Id = @id", connection);
-            command.Parameters.AddWithValue("@id", id);
-            command.ExecuteNonQuery();
+                WHERE Id = @id", new { id });
         }
 
         public void UpdatePasswordByUserId(int userId, string newPassword)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            var affectedRows = connection.Execute(@"
                 UPDATE member
                 SET password = @password,
                     authVersion = authVersion + 1   -- 改密碼後，其他裝置上的舊登入一律失效
-                WHERE id = @id", connection);
-            command.Parameters.AddWithValue("@id", userId);
-            command.Parameters.AddWithValue("@password", newPassword);
+                WHERE id = @id", new { id = userId, password = newPassword });
 
-            if (command.ExecuteNonQuery() == 0)
+            if (affectedRows == 0)
             {
                 throw new BusinessRuleException("找不到要更新密碼的帳號。");
             }
@@ -210,22 +172,29 @@ namespace sql.Repositories
         public void CreateAccount(account user)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 INSERT INTO member(userName, password, age, email, phone, role, isActive)
-                VALUES(@userName, @password, @age, @email, @phone, @role, @isActive)", connection);
-            FillCreateParameters(command, user);
-            command.ExecuteNonQuery();
+                VALUES(@userName, @password, @age, @email, @phone, @role, @isActive)",
+                new
+                {
+                    user.userName,
+                    user.password,
+                    user.age,
+                    // 空白的 email / phone 存成 NULL；空白角色存成 user。
+                    email = NullIfBlank(user.email),
+                    phone = NullIfBlank(user.phone),
+                    role = string.IsNullOrWhiteSpace(user.role) ? "user" : user.role,
+                    user.isActive
+                });
         }
 
         public void UpdateAccount(account user)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
 
+            // 沒填新密碼就不動密碼與登入版本號；有填才一起更新。
             var updatePassword = !string.IsNullOrWhiteSpace(user.password);
-            using var command = new SqlCommand(updatePassword
+            var sql = updatePassword
                 ? @"
                     UPDATE member
                     SET password = @password,
@@ -239,117 +208,64 @@ namespace sql.Repositories
                     SET age = @age,
                         email = @email,
                         phone = @phone
-                    WHERE id = @id",
-                connection);
+                    WHERE id = @id";
 
-            command.Parameters.AddWithValue("@id", user.id);
-            command.Parameters.AddWithValue("@age", user.age);
-            command.Parameters.AddWithValue("@email", string.IsNullOrWhiteSpace(user.email) ? DBNull.Value : user.email);
-            command.Parameters.AddWithValue("@phone", string.IsNullOrWhiteSpace(user.phone) ? DBNull.Value : user.phone);
-            if (updatePassword)
+            var affectedRows = connection.Execute(sql, new
             {
-                command.Parameters.AddWithValue("@password", user.password);
-            }
+                user.id,
+                user.age,
+                email = NullIfBlank(user.email),
+                phone = NullIfBlank(user.phone),
+                user.password // 不改密碼的 SQL 沒有 @password，Dapper 不會送出這個參數
+            });
 
-            if (command.ExecuteNonQuery() == 0)
+            if (affectedRows == 0)
             {
                 throw new BusinessRuleException("找不到要更新的帳號。");
             }
         }
 
         // 取得驗證登入 Cookie 需要的帳號狀態（是否啟用、角色、登入版本號）；帳號不存在回 null。
+        // 欄位別名要和 MemberAuthState 建構子的參數名稱、型別一致，Dapper 才能直接用建構子建立。
         public MemberAuthState? GetAuthState(int id)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
-                SELECT isActive, role, authVersion
+            return connection.QueryFirstOrDefault<MemberAuthState>(@"
+                SELECT
+                    ISNULL(isActive, 1) AS IsActive,   -- 和舊寫法一致：NULL 視為啟用
+                    ISNULL(role, N'user') AS Role,
+                    authVersion AS AuthVersion
                 FROM member
-                WHERE id = @id", connection);
-            command.Parameters.AddWithValue("@id", id);
-
-            using var reader = command.ExecuteReader();
-            if (!reader.Read())
-            {
-                return null;
-            }
-
-            return new MemberAuthState(
-                IsActive: reader.IsDBNull(0) || reader.GetBoolean(0),
-                Role: reader.IsDBNull(1) ? "user" : reader.GetString(1),
-                AuthVersion: reader.GetInt32(2));
+                WHERE id = @id", new { id });
         }
 
         // 登入版本號 +1：讓這個帳號所有已發出的登入 Cookie 失效（登出時使用）。
         public void IncrementAuthVersion(int id)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            connection.Execute(@"
                 UPDATE member
                 SET authVersion = authVersion + 1
-                WHERE id = @id", connection);
-            command.Parameters.AddWithValue("@id", id);
-            command.ExecuteNonQuery();
+                WHERE id = @id", new { id });
         }
 
         public void ToggleAccountStatus(int id, bool isActive)
         {
             using var connection = _dbManager.CreateConnection();
-            EnsureConnectionOpen(connection);
-
-            using var command = new SqlCommand(@"
+            var affectedRows = connection.Execute(@"
                 UPDATE member
                 SET isActive = @isActive,
                     authVersion = authVersion + 1   -- 停用時讓對方已登入的 Cookie 立刻失效
-                WHERE id = @id", connection);
-            command.Parameters.AddWithValue("@id", id);
-            command.Parameters.AddWithValue("@isActive", isActive);
+                WHERE id = @id", new { id, isActive });
 
-            if (command.ExecuteNonQuery() == 0)
+            if (affectedRows == 0)
             {
                 throw new BusinessRuleException("找不到要更新狀態的帳號。");
             }
         }
 
-        private static void EnsureConnectionOpen(SqlConnection connection)
-        {
-            if (connection.State != System.Data.ConnectionState.Open)
-            {
-                connection.Open();
-            }
-        }
-
-        private static account MapAccount(SqlDataReader reader)
-        {
-            return new account
-            {
-                id = reader.GetInt32(reader.GetOrdinal("id")),
-                userName = reader.GetString(reader.GetOrdinal("userName")),
-                password = reader.GetString(reader.GetOrdinal("password")),
-                age = reader.GetDouble(reader.GetOrdinal("age")),
-                email = reader.IsDBNull(reader.GetOrdinal("email")) ? string.Empty : reader.GetString(reader.GetOrdinal("email")),
-                phone = reader.IsDBNull(reader.GetOrdinal("phone")) ? string.Empty : reader.GetString(reader.GetOrdinal("phone")),
-                role = reader.IsDBNull(reader.GetOrdinal("role")) ? "user" : reader.GetString(reader.GetOrdinal("role")),
-                isActive = reader.IsDBNull(reader.GetOrdinal("isActive")) || reader.GetBoolean(reader.GetOrdinal("isActive"))
-            };
-        }
-
-        private static PasswordResetCodeRecord MapPasswordResetCode(SqlDataReader reader)
-        {
-            return new PasswordResetCodeRecord
-            {
-                Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                UserId = reader.GetInt32(reader.GetOrdinal("UserId")),
-                Email = reader.GetString(reader.GetOrdinal("Email")),
-                Code = reader.GetString(reader.GetOrdinal("Code")),
-                ExpiredAt = reader.GetDateTime(reader.GetOrdinal("ExpiredAt")),
-                UsedAt = reader.IsDBNull(reader.GetOrdinal("UsedAt")) ? null : reader.GetDateTime(reader.GetOrdinal("UsedAt")),
-                Status = reader.GetInt32(reader.GetOrdinal("Status"))
-            };
-        }
+        private static string? NullIfBlank(string? value) =>
+            string.IsNullOrWhiteSpace(value) ? null : value;
 
         private static AccountManagementFilter NormalizeFilter(AccountManagementFilter filter)
         {
@@ -375,6 +291,8 @@ namespace sql.Repositories
             };
         }
 
+        // 篩選條件：欄位名稱只會是固定白名單（userName / email / phone），使用者輸入一律走參數。
+        // 新增篩選條件時，這裡和 BuildFilterParameters 要一起改。
         private static List<string> BuildWhereParts(AccountManagementFilter filter)
         {
             var whereParts = new List<string>();
@@ -413,33 +331,26 @@ namespace sql.Repositories
             return whereParts;
         }
 
-        private static void FillFilterParameters(SqlCommand command, AccountManagementFilter filter)
+        private static DynamicParameters BuildFilterParameters(AccountManagementFilter filter)
         {
+            var parameters = new DynamicParameters();
+
             if (!string.IsNullOrWhiteSpace(filter.Keyword))
             {
-                command.Parameters.AddWithValue("@keyword", filter.ExactMatch ? filter.Keyword! : $"%{filter.Keyword}%");
+                parameters.Add("keyword", filter.ExactMatch ? filter.Keyword! : $"%{filter.Keyword}%");
             }
 
             if (!string.IsNullOrWhiteSpace(filter.Role) && filter.Role != "manager-group")
             {
-                command.Parameters.AddWithValue("@role", filter.Role!);
+                parameters.Add("role", filter.Role!);
             }
 
             if (!string.IsNullOrWhiteSpace(filter.Status))
             {
-                command.Parameters.AddWithValue("@isActive", filter.Status == "active");
+                parameters.Add("isActive", filter.Status == "active");
             }
-        }
 
-        private static void FillCreateParameters(SqlCommand command, account user)
-        {
-            command.Parameters.AddWithValue("@userName", user.userName);
-            command.Parameters.AddWithValue("@password", user.password);
-            command.Parameters.AddWithValue("@age", user.age);
-            command.Parameters.AddWithValue("@email", string.IsNullOrWhiteSpace(user.email) ? DBNull.Value : user.email);
-            command.Parameters.AddWithValue("@phone", string.IsNullOrWhiteSpace(user.phone) ? DBNull.Value : user.phone);
-            command.Parameters.AddWithValue("@role", string.IsNullOrWhiteSpace(user.role) ? "user" : user.role);
-            command.Parameters.AddWithValue("@isActive", user.isActive);
+            return parameters;
         }
     }
 
