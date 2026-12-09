@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Controllers.Api
+namespace SmartCommunity.Web.Controllers.Api
 {
     // 整個管理者 API 都要求管理者權限，由授權 Policy 統一擋下（見 Services/AppAuthentication.cs）：
     // 沒登入回 401、已登入但不是管理者回 403，都是統一格式的 JSON。不用在每個 action 裡自己判斷，新增的 action 也自動受保護。

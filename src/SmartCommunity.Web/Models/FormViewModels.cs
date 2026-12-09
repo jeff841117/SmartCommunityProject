@@ -1,6 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 
-namespace sql.Models
+namespace SmartCommunity.Web.Models
 {
     public class LoginFormViewModel
     {

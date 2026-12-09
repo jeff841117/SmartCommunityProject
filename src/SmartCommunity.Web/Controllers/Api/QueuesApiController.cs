@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Controllers.Api
+namespace SmartCommunity.Web.Controllers.Api
 {
     [ApiController]
     [Route("api/queues")]

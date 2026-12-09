@@ -1,8 +1,8 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 整合測試共用的資料庫工具。
     //
@@ -20,8 +20,8 @@ namespace sql.Tests
         private static readonly Lazy<string> PreparedConnectionString = new(() =>
         {
             var connectionString = ResolveConnectionString();
-            sql.Database.DatabaseMigrator.EnsureDatabaseExists(connectionString);
-            sql.Database.DatabaseMigrator.Migrate(connectionString);
+            SmartCommunity.Web.Database.DatabaseMigrator.EnsureDatabaseExists(connectionString);
+            SmartCommunity.Web.Database.DatabaseMigrator.Migrate(connectionString);
             return connectionString;
         });
 

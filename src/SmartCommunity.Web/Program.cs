@@ -2,9 +2,11 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration.Json;
 using System.Threading.RateLimiting;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
+using SmartCommunity.SharedKernel;
 
 //建立 ASP.NET Core 應用程式的 builder，並指定執行目錄與靜態檔目錄
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -20,8 +22,27 @@ builder.Logging.AddConsole();     //讓 log 輸出到終端機 / 主控台
 builder.Logging.AddDebug();       //讓 log 輸出到 Visual Studio 的 Debug 視窗
 
 // 本機私密設定檔不進 Git。Gmail、資料庫或其他敏感設定優先放這裡，避免直接寫進版本庫。
-// 載入本機敏感設定檔，若檔案不存在則略過，內容變更時自動重新載入
-builder.Configuration.AddJsonFile("appsettings.LocalSecrets.json", optional: true, reloadOnChange: true);  //optional: true 檔案不存在也不會報錯  reloadOnChange: true 檔案內容改變時，組態可以重新載入
+// 檔案不存在就略過；內容變更時自動重新載入。
+//
+// 載入順序（後面的蓋前面的）：appsettings.json → appsettings.{環境}.json → LocalSecrets → 環境變數 → 命令列。
+// 為什麼不直接 AddJsonFile 加在最後：那樣 LocalSecrets 會蓋過環境變數與測試設定，
+// 例如測試或煙霧驗證用環境變數關掉寄信（PasswordResetEmail__EnablePythonBridge=false）也關不掉，會真的寄信。
+// 所以把它插在最後一個 appsettings*.json 之後，讓環境變數、命令列、測試設定都能覆蓋它（和 ASP.NET Core 的 user secrets 同樣位置）。
+var localSecretsSource = new JsonConfigurationSource
+{
+    Path = "appsettings.LocalSecrets.json",
+    Optional = true,
+    ReloadOnChange = true,
+    FileProvider = builder.Configuration.GetFileProvider()
+};
+var configurationSources = builder.Configuration.Sources;
+var lastAppSettingsIndex = configurationSources
+    .Select((source, index) => (source, index))
+    .Where(x => x.source is JsonConfigurationSource json && json.Path != null && json.Path.StartsWith("appsettings", StringComparison.OrdinalIgnoreCase))
+    .Select(x => x.index)
+    .DefaultIfEmpty(configurationSources.Count - 1)
+    .Max();
+configurationSources.Insert(lastAppSettingsIndex + 1, localSecretsSource);
 
 // ASP.NET Core DataProtection 預設會把金鑰寫到使用者目錄。
 // 這台環境對預設路徑沒有權限，因此改存到專案可控資料夾，避免 Session / Cookie 啟動失敗。 建立 Data Protection 金鑰存放路徑，並確保資料夾存在
@@ -43,8 +64,6 @@ builder.Services.AddSwaggerGen(options =>                                       
         Description = "作品集版本的預約、排隊、帳號與管理後台 API。"
     });
 });
-builder.Services.Configure<PasswordResetEmailOptions>(                          //從設定檔抓 PasswordResetEmail 區段 綁定到 PasswordResetEmailOptions
-    builder.Configuration.GetSection("PasswordResetEmail"));                    //將密碼重設信設定綁定到 PasswordResetEmailOptions
 
 // 讓 Service 也能讀到目前這次請求的 HttpContext。
 builder.Services.AddHttpContextAccessor();
@@ -85,41 +104,16 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 
-// 舊資料存取核心目前先保留，避免一次改太多造成風險。
-builder.Services.AddScoped<DBmanager>();
+// 各模組的服務註冊（模組化單體：每個模組自己負責註冊自己的類別，見 docs/PHASE3_MODULARIZATION_PLAN.md）。
+// 要新增模組時：在模組專案寫一個 AddXxxModule 擴充方法，然後在這裡多呼叫一行。
+builder.Services.AddSharedKernel();                                 // 台灣時鐘、資料庫連線、稽核紀錄
+builder.Services.AddReservationsModule();                           // 設備、預約、排隊、背景到期檢查
+builder.Services.AddIdentityModule(builder.Configuration);          // 帳號、登入驗證、忘記密碼（含背景寄信）
 
-// Repository 是新加的資料層邊界。 註冊各資料存取 Repository，使用 Scoped 生命週期供每次請求共用
-builder.Services.AddScoped<EquipmentRepository>();              //設備
-builder.Services.AddScoped<AccountRepository>();                //帳號
-builder.Services.AddScoped<AdminActionLogRepository>();         //管理操作紀錄
-builder.Services.AddScoped<ReservationRepository>();            //預約
-builder.Services.AddScoped<QueueRepository>();                  //排隊
-
-// 目前登入者資訊統一由這個 Service 整理。 註冊目前使用者、設備通知、排隊協調與密碼重設寄信等業務服務
-builder.Services.AddScoped<CurrentUserService>();               //取得目前登入者資訊
-// 台灣時間來源：TimeProvider 是 .NET 內建的時間抽象，TaiwanClock 負責換算成台灣時間（見 Services/TaiwanClock.cs）。
-// 兩者都是單例；測試時可以換成假的 TimeProvider 來指定「現在」。
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<TaiwanClock>();
-builder.Services.AddScoped<EquipmentStateNotifier>();           //通知設備狀態變化
-builder.Services.AddScoped<QueueProcessingCoordinator>();       //協調排隊流程或排隊邏輯
-builder.Services.AddScoped<PasswordResetEmailBridge>();         //串接密碼重設寄信流程
-
-// Service 層負責業務流程，Repository 層負責資料存取。  註冊各功能的業務服務，集中處理設備、帳號、預約、排隊與規劃等商業邏輯
-builder.Services.AddScoped<EquipmentService>();
-builder.Services.AddScoped<AccountService>();
-builder.Services.AddScoped<AdminActionLogService>();
-builder.Services.AddScoped<ReservationService>();
-builder.Services.AddScoped<QueueService>();
-builder.Services.AddScoped<FutureReservationPlanningService>();
-
-// 背景服務：固定時間檢查是否有過期預約需要自動結束。 
-builder.Services.AddHostedService<ExpiredReservationCheckerService>();
-// 忘記密碼寄信改在背景處理（見 PasswordResetEmailQueue 的說明）。佇列整個網站共用一份，所以是 Singleton。
+// 網站自己的服務：目前登入者（從認證 Cookie 讀出，依賴 HttpContext，所以留在網站）。
+builder.Services.AddScoped<CurrentUserService>();
 // 全域例外處理：API / AJAX 請求發生未處理的例外時，回傳統一格式的 JSON，不外洩例外原文（見 GlobalExceptionHandler）。
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-builder.Services.AddSingleton<PasswordResetEmailQueue>();
-builder.Services.AddHostedService<PasswordResetEmailWorker>();
 
 if (!builder.Environment.IsDevelopment())                           //判斷目前不是開發環境
 {
@@ -164,7 +158,7 @@ var app = builder.Build();                                          // 根據前
 if (app.Configuration.GetValue("Database:RunMigrationsOnStartup", true))
 {
     var migrationLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseMigration");
-    sql.Database.DatabaseMigrator.Migrate(new DBmanager(app.Configuration).ConnectionString, migrationLogger);
+    SmartCommunity.Web.Database.DatabaseMigrator.Migrate(new DBmanager(app.Configuration).ConnectionString, migrationLogger);
 }
 
 // 必須放在最前面：後面的 HSTS、HTTPS 導向、認證、防偽都要看到「已還原成 https」的請求。

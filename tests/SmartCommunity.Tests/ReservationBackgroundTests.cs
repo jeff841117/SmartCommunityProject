@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 預約 Repository「背景流程」的測試：使用時間已過自動結束、未來預約到點後轉成使用中或併入排隊。
     // 用途：改用 Dapper 時，確認背景服務每一輪做的事和原本一樣。

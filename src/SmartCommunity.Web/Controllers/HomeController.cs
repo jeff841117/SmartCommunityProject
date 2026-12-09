@@ -1,10 +1,10 @@
 ﻿using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Controllers
+namespace SmartCommunity.Web.Controllers
 {
     public class HomeController : AppControllerBase
     {

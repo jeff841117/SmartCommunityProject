@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 using System.Text.Json;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 例外處理的安全規則：只有我們寫給使用者的業務訊息可以原樣顯示，其他例外原文一律不外洩。
     public class ExceptionHandlingTests

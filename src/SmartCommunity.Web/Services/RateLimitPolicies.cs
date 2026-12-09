@@ -1,4 +1,4 @@
-namespace sql.Services
+namespace SmartCommunity.Web.Services
 {
     // 集中放限流政策的名稱與「怎麼辨識同一個使用者」的規則，
     // 讓 Program.cs 註冊與 Controller 標記使用同一個常數，不會打錯字。

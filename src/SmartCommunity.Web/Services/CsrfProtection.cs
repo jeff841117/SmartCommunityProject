@@ -4,9 +4,9 @@ using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Core.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Services
+namespace SmartCommunity.Web.Services
 {
     // CsrfProtection：防止「跨站請求偽造」（CSRF）。
     //

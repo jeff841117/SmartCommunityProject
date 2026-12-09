@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 預約 Repository「寫入流程」的測試：立即預約、未來預約、取消、結束使用、管理者強制結束／取消、改期與預覽。
     // 用途：改用 Dapper 時，確認每一種分支的回傳訊息與寫進資料庫的欄位都和原本一樣。

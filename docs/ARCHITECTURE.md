@@ -19,10 +19,10 @@ flowchart LR
     UI --> Controllers["Controllers"]
     Swagger --> ApiControllers["API Controllers"]
 
-    Controllers --> Services["Services"]
+    Controllers --> Services["模組 Services（Identity / Reservations）"]
     ApiControllers --> Services
 
-    Services --> Repositories["Repositories"]
+    Services --> Repositories["模組 Repositories"]
     Repositories --> Database["SQL Server LocalDB / SQL Database"]
 
     Services --> Background["ExpiredReservationCheckerService"]
@@ -38,31 +38,56 @@ flowchart LR
 
 ---
 
-## 2. 專案分層
+## 2. 專案結構：模組化單體（Modular Monolith）
 
-### Controllers
-負責：
-- 處理前台 / 後台頁面請求
-- 回傳 View 或 API response
-- 驗證登入與管理者權限
+一個網站、一次部署，但程式依「業務模組」分成幾個專案。新增模組（公告、住戶、快遞、帳單）時不用改動既有模組。
+詳細的搬移過程與取捨見 [第 3 階段模組化交接包](./PHASE3_MODULARIZATION_PLAN.md)。
 
-### Services
-負責：
-- 封裝業務規則
-- 協調預約、排隊、管理者干預、寄信等流程
-- 統一前台與 Swagger API 的行為
+```text
+SmartCommunity.sln
+src/
+  SmartCommunity.Web/                網站入口：Program.cs、Controllers、Views、wwwroot、appsettings、DB migration
+                                     （組件名稱仍為 sql，正式站用 pm2 執行 dotnet sql.dll）
+  SmartCommunity.SharedKernel/       各模組共用：台灣時鐘、資料庫連線、API 回應格式、業務例外、稽核紀錄、目前登入者
+  Modules/
+    SmartCommunity.Identity/         帳號、登入驗證、忘記密碼（含背景寄信佇列）
+    SmartCommunity.Reservations/     設備、預約、排隊、觀察者、背景到期檢查
+tests/
+  SmartCommunity.Tests/              整合測試、並行測試、架構測試
+```
 
-### Repositories
-負責：
-- 存取資料庫
-- 執行查詢、更新、建立、刪除
-- 保留必要的舊資料相容修正
+```mermaid
+flowchart TB
+    Web["SmartCommunity.Web<br/>Controllers / Views / API"]
+    Identity["Identity 模組"]
+    Reservations["Reservations 模組"]
+    Kernel["SharedKernel"]
+    DB["SQL Server"]
 
-### Models / ViewModels
-負責：
-- 頁面輸入輸出模型
-- API request / response 模型
-- 預約 / 排隊 / 管理者操作資料形狀
+    Web --> Identity
+    Web --> Reservations
+    Web --> Kernel
+    Identity --> Kernel
+    Reservations --> Kernel
+    Identity --> DB
+    Reservations --> DB
+    Kernel --> DB
+```
+
+依賴規則（`ArchitectureTests` 會自動檢查，違反時測試失敗）：
+
+- 模組只能參照 SharedKernel，**模組之間不互相參照**。例如預約模組需要「目前登入者」，用的是 SharedKernel 的 `CurrentUser`，不參照 Identity。
+- SharedKernel 不參照網站或任何模組。
+- 每個模組提供 `AddXxxModule()` 擴充方法註冊自己的服務，`Program.cs` 只呼叫這幾行。
+
+每個模組內部仍是分層：
+
+| 層 | 負責 | 例子 |
+|---|---|---|
+| Controllers（Web） | 處理頁面與 API 請求、驗證登入與管理者權限、回傳 View 或 JSON | `EquipmentController`、`ReservationsApiController` |
+| Services（模組） | 業務規則；前台頁面與 Swagger API 共用同一套 | `ReservationService`、`AccountService` |
+| Repositories（模組） | 用 Dapper 存取資料庫，交易與設備鎖（`sp_getapplock`） | `ReservationRepository`、`EquipmentLock` |
+| Models（模組 / Web） | 模組放業務資料與 API 回應；Web 只放頁面 ViewModel 與表單 | `Reservation`、`EquipmentManagementPageViewModel` |
 
 ---
 

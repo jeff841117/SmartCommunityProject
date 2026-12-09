@@ -1,7 +1,7 @@
-using sql.Models;
+using SmartCommunity.Web.Models;
 using Xunit;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 觀察者管理器的執行緒安全測試（不需要資料庫）。
     // 管理器是全站共用的單例，這裡用 200 以上的設備編號，避免和其他測試用到的設備撞在一起。

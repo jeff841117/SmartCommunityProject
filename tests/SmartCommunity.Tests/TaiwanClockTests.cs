@@ -1,8 +1,8 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 台灣時鐘（TaiwanClock）的測試。
     // 用途：確認全站的「現在時間」一律是台灣時間、和主機時區無關，

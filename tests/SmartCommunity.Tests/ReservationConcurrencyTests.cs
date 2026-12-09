@@ -1,6 +1,6 @@
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 第 1 階段的核心驗收：同時操作時，名額不可以被超賣，同一個人也不可以被重複建立預約或補位。
     // 這些測試會清空測試資料庫的預約資料，所以放在同一個 collection，避免彼此並行互相干擾。

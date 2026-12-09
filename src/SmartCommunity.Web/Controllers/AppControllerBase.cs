@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using sql.Services;
+using SmartCommunity.Web.Services;
 
-namespace sql.Controllers
+namespace SmartCommunity.Web.Controllers
 {
     // 這個基底 Controller 專門收斂「目前使用者」與「權限檢查」的共用邏輯。
     // 目的是避免每個 Controller 都自己重寫登入檢查、管理員檢查與導頁規則。

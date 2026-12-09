@@ -22,6 +22,19 @@
 - `SmtpPort`
 - `EnablePythonBridge`
 
+## 設定的覆蓋順序
+
+後面的會蓋掉前面的：
+
+1. `appsettings.json`
+2. `appsettings.{環境}.json`
+3. `appsettings.LocalSecrets.json`
+4. 環境變數（例如 pm2 的 `env`）
+5. 命令列參數
+
+所以環境變數可以蓋掉機密檔。例如要暫時停用寄信，可設 `PasswordResetEmail__EnablePythonBridge=false`。
+反過來說，若在 pm2 加了與機密檔同名的環境變數（例如 `PasswordResetEmail__SenderPassword`），會以環境變數為準。
+
 ## 注意事項
 
 1. `appsettings.LocalSecrets.json` 不可推上 GitHub。

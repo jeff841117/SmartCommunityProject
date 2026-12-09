@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- 輸出名稱固定為 sql.dll：正式站用 pm2 執行「dotnet sql.dll」，專案檔改名後也不能變。 -->
     <AssemblyName>sql</AssemblyName>
-    <!-- 命名空間暫時維持 sql.*，第 3 階段後續批次搬到各模組時再一起改成 SmartCommunity.*。 -->
-    <RootNamespace>sql</RootNamespace>
+    <!-- 命名空間用 SmartCommunity.Web.*（組件名稱仍是 sql，見上一行）。 -->
+    <RootNamespace>SmartCommunity.Web</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
-using sql.Models;
+using SmartCommunity.Web.Models;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 設備資料表的讀寫測試。
     // 用途：Repository 改用 Dapper 時，確認每個欄位都還是讀寫得正確（型別是 tinyint / smallint / time，最容易對錯）。

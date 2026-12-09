@@ -1,7 +1,7 @@
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Tests
+namespace SmartCommunity.Tests
 {
     // 刪除設備的規則：用過的設備（有預約或排隊紀錄）不能刪，並回傳中文原因；沒用過的可以刪。
     [Collection("Database")]

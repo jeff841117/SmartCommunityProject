@@ -1,9 +1,9 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using sql.Models;
-using sql.Services;
+using SmartCommunity.Web.Models;
+using SmartCommunity.Web.Services;
 
-namespace sql.Controllers
+namespace SmartCommunity.Web.Controllers
 {
     // AccountController 負責登入、登出與忘記密碼流程。
     // 真正的帳號規則放在 AccountService，這裡只負責表單與導頁。

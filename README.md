@@ -64,18 +64,30 @@
 
 - [架構說明與細化流程圖](./docs/ARCHITECTURE.md)
 
-系統分層摘要：
+採用模組化單體（Modular Monolith）：一個網站、一次部署，程式依業務模組分成幾個專案，模組之間不互相參照（架構測試自動檢查）。
+
+```text
+src/
+  SmartCommunity.Web/              網站入口：Controllers、Views、API、DB migration
+  SmartCommunity.SharedKernel/     共用：台灣時鐘、資料庫連線、API 回應、稽核紀錄、目前登入者
+  Modules/
+    SmartCommunity.Identity/       帳號、登入驗證、忘記密碼
+    SmartCommunity.Reservations/   設備、預約、排隊、觀察者、背景到期檢查
+tests/SmartCommunity.Tests/        整合、並行與架構測試
+```
 
 ```mermaid
 flowchart LR
     User["一般會員 / 管理者"] --> UI["MVC 頁面"]
     User --> Swagger["Swagger UI"]
-    UI --> Controllers["Controllers"]
-    Swagger --> ApiControllers["API Controllers"]
-    Controllers --> Services["Services"]
-    ApiControllers --> Services
-    Services --> Repositories["Repositories"]
-    Repositories --> DB["SQL Server"]
+    UI --> Web["SmartCommunity.Web"]
+    Swagger --> Web
+    Web --> Identity["Identity 模組"]
+    Web --> Reservations["Reservations 模組"]
+    Identity --> Kernel["SharedKernel"]
+    Reservations --> Kernel
+    Identity --> DB["SQL Server"]
+    Reservations --> DB
 ```
 
 ---
