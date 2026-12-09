@@ -67,6 +67,7 @@ namespace sql.Tests
 
             Execute(connection, "DELETE FROM WaitingQueue; DELETE FROM Reservations;");
             Execute(connection, "DELETE FROM Equipment WHERE equipmentName LIKE N'並行測試設備%';");
+            ReseedEquipmentIdentity(connection);
 
             using var insert = new SqlCommand(@"
                 INSERT INTO Equipment (equipmentName, maxUsers, availableTime, openTime, closeTime, IsEnabled, EquipmentCategory)
@@ -75,6 +76,24 @@ namespace sql.Tests
             insert.Parameters.AddWithValue("@maxUsers", maxUsers);
             insert.Parameters.AddWithValue("@availableTime", availableMinutes);
             return Convert.ToByte(insert.ExecuteScalar());
+        }
+
+        // 設備編號是 tinyint（最大 255），測試每次建立、刪除設備都會用掉編號，跑久了就會用完。
+        // 刪掉測試設備後，把流水號重設回目前最大的編號，下一台就從「最大值 + 1」接著用。
+        // 只在測試資料庫執行（連線字串已由 EnsureTestDatabaseName 把關）。
+        //
+        // 注意 SQL Server 的特別規則（已實測）：資料表建立後「從來沒新增過資料」時，RESEED n 之後下一筆是 n，而不是 n + 1。
+        // CI 每次都是全新資料庫，這時若重設成 0，第一台設備會拿到編號 0。
+        // 所以只在「曾經新增過資料」（sys.identity_columns.last_value 不是 NULL），
+        // 而且目前流水號比最大編號大（中間有被刪掉的）時才重設。
+        public static void ReseedEquipmentIdentity(SqlConnection connection)
+        {
+            Execute(connection, @"
+                DECLARE @lastValue INT = CAST((SELECT last_value FROM sys.identity_columns
+                                               WHERE object_id = OBJECT_ID('dbo.Equipment')) AS INT);
+                DECLARE @maxId INT = ISNULL((SELECT MAX(id) FROM Equipment), 0);
+                IF @lastValue IS NOT NULL AND @lastValue > @maxId
+                    DBCC CHECKIDENT ('Equipment', RESEED, @maxId) WITH NO_INFOMSGS;");
         }
 
         public static int Scalar(string sql, byte equipmentId)

@@ -32,6 +32,7 @@ namespace sql.Tests
             using var command = new SqlCommand("DELETE FROM Equipment WHERE equipmentName LIKE @Prefix", connection);
             command.Parameters.AddWithValue("@Prefix", NamePrefix + "%");
             command.ExecuteNonQuery();
+            TestDatabase.ReseedEquipmentIdentity(connection);
         }
 
         private static void AssertSame(Equipment expected, Equipment? actual)
