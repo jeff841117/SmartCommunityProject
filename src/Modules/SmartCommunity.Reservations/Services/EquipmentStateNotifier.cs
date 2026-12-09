@@ -1,7 +1,5 @@
-using sql.Models;
-using sql.Repositories;
 
-namespace sql.Services
+namespace SmartCommunity.Reservations
 {
     // EquipmentStateNotifier 負責把設備目前狀態同步到 observer subject。
     // 這一輪再往前一步：

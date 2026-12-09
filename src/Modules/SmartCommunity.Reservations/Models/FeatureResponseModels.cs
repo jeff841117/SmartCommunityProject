@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 我的預約頁回傳資料。
     // 這裡把未來預約、使用中、排隊中與歷史資料拆開，

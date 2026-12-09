@@ -1,4 +1,4 @@
-﻿namespace sql.Models
+﻿namespace SmartCommunity.Reservations
 {
     // ReservationSubject：一台設備的「被觀察對象」，保存目前使用人數與排隊清單，狀態變了就通知觀察者。
     //

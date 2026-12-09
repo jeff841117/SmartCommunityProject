@@ -1,7 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 預約記錄模型
     public class Reservation

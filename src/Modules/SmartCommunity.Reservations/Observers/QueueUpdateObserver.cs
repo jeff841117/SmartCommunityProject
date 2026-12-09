@@ -1,7 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using System;
+﻿using System;
 
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     public class QueueUpdateObserver : IReservationObserver
     {

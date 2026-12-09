@@ -1,6 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
-
-namespace sql.Models
+﻿
+namespace SmartCommunity.Reservations
 {
     // 排隊記錄模型
     public class WaitingQueue

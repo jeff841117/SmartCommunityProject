@@ -1,4 +1,4 @@
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 使用中的預約資料。
     // UserId 目前為了相容舊資料，實際存的是帳號字串識別值，不是會員主鍵。

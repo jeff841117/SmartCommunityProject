@@ -1,9 +1,7 @@
-﻿using sql.Models;
-using sql.Repositories;
-
+﻿
 using System.Text;
 
-namespace sql.Services
+namespace SmartCommunity.Reservations
 {
     // ReservationService 是預約流程的協調中心。
     // Controller 負責接請求，Repository 負責查資料，

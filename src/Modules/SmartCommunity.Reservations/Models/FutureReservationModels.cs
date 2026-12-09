@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     // 建立未來時段預約時，前端會送這個模型進來。
     // ConfirmQueueExpected 的用途是：

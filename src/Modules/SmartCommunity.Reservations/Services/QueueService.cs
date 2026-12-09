@@ -1,7 +1,5 @@
-﻿using sql.Models;
-using sql.Repositories;
-
-namespace sql.Services
+﻿
+namespace SmartCommunity.Reservations
 {
     // QueueService 專門協調排隊相關流程。
     // ReservationService 偏預約主流程，QueueService 偏排隊狀態與排隊操作。

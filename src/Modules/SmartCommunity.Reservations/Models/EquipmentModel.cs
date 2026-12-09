@@ -1,6 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 
-namespace sql.Models
+namespace SmartCommunity.Reservations
 {
     
     public class Equipment  // 設備

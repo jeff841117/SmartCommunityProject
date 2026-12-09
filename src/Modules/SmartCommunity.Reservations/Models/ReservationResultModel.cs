@@ -1,6 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
-
-namespace sql.Models
+﻿
+namespace SmartCommunity.Reservations
 {
     // 預約結果模型
     public class ReservationResult

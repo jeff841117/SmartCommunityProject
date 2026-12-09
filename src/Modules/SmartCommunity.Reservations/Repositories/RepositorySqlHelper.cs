@@ -1,8 +1,7 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
-using sql.Models;
 
-namespace sql.Repositories
+namespace SmartCommunity.Reservations
 {
     // 這個 helper 用來集中 repository 之間會重複使用的小型查詢與映射。
     // 好處是：

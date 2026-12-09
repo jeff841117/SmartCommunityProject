@@ -1,6 +1,5 @@
-using sql.Repositories;
 
-namespace sql.Services
+namespace SmartCommunity.Reservations
 {
     // QueueProcessingCoordinator 是給其他模組呼叫的「排隊推進入口」。
     // 它的目的不是取代 QueueService，

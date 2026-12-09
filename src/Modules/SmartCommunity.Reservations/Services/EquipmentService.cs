@@ -1,7 +1,5 @@
-﻿using sql.Models;
-using sql.Repositories;
-
-namespace sql.Services
+﻿
+namespace SmartCommunity.Reservations
 {
     // EquipmentService 負責設備模組的業務流程。
     // 目前設備流程還不算複雜，但先加上這一層，後面擴充後台設備規則會比較好接。

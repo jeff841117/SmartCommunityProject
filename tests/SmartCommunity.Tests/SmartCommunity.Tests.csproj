@@ -26,6 +26,7 @@
     <Using Include="SmartCommunity.SharedKernel.Users" />
     <!-- 各業務模組 -->
     <Using Include="SmartCommunity.Identity" />
+    <Using Include="SmartCommunity.Reservations" />
   </ItemGroup>
 
   <ItemGroup>

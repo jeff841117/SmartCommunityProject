@@ -1,9 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using sql.Models;
 
-namespace sql.Services
+namespace SmartCommunity.Reservations
 {
     public class ExpiredReservationCheckerService : BackgroundService
     {

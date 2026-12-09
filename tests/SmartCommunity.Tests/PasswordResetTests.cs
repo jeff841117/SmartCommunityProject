@@ -5,7 +5,6 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using sql.Models;
-using sql.Repositories;
 using sql.Services;
 
 namespace sql.Tests
