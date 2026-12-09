@@ -1,11 +1,15 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using sql.Models;
 using sql.Services;
 
 namespace sql.Controllers.Api
 {
+    // 整個管理者 API 都要求管理者權限，由授權 Policy 統一擋下（見 Services/AppAuthentication.cs）：
+    // 沒登入回 401、已登入但不是管理者回 403，都是統一格式的 JSON。不用在每個 action 裡自己判斷，新增的 action 也自動受保護。
     [ApiController]
     [Route("api/admin")]
+    [Authorize(Policy = AppAuthentication.ManagerPolicy)]
     public class AdminApiController : ControllerBase
     {
         private readonly ReservationService _reservationService;
@@ -28,12 +32,6 @@ namespace sql.Controllers.Api
         [HttpGet("reservations/dashboard")]
         public IActionResult GetDashboard([FromQuery] ReservationDashboardFilter filter)
         {
-            var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.DataFailure<ReservationDashboardResponse>("您沒有管理員權限。"));
-            }
-
             var result = _reservationService.GetReservationDashboard(filter);
             return Ok(ApiResponseFactory.DataSuccess(result));
         }
@@ -41,12 +39,6 @@ namespace sql.Controllers.Api
         [HttpGet("reservations/equipment/{equipmentId}/chain")]
         public IActionResult GetEquipmentReservationChain(byte equipmentId)
         {
-            var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.DataFailure<EquipmentReservationChainResponse>("您沒有管理員權限。"));
-            }
-
             var result = _reservationService.GetEquipmentReservationChain(equipmentId);
             return Ok(ApiResponseFactory.DataSuccess(result));
         }
@@ -55,11 +47,6 @@ namespace sql.Controllers.Api
         public IActionResult ForceEndUsage(int reservationId)
         {
             var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.OperationFailure("您沒有管理員權限。"));
-            }
-
             var success = _reservationService.ForceEndUsage(reservationId, currentUser);
             return Ok(success
                 ? ApiResponseFactory.OperationSuccess("管理者已成功強制結束使用。")
@@ -70,11 +57,6 @@ namespace sql.Controllers.Api
         public IActionResult ForceCancelScheduledReservation(int reservationId)
         {
             var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.OperationFailure("您沒有管理員權限。"));
-            }
-
             var success = _reservationService.ForceCancelScheduledReservation(reservationId, currentUser);
             return Ok(success
                 ? ApiResponseFactory.OperationSuccess("管理者已成功取消未來預約。")
@@ -87,11 +69,6 @@ namespace sql.Controllers.Api
             [FromBody] AdminRescheduleReservationFormViewModel request)
         {
             var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.DataFailure<ReservationAdjustmentPreviewResponse>("您沒有管理員權限。"));
-            }
-
             request.ReservationId = reservationId;
             var result = _reservationService.PreviewRescheduleScheduledReservation(request, currentUser);
             return Ok(ApiResponseFactory.DataSuccess(result));
@@ -103,11 +80,6 @@ namespace sql.Controllers.Api
             [FromBody] AdminRescheduleReservationFormViewModel request)
         {
             var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.OperationFailure("您沒有管理員權限。"));
-            }
-
             request.ReservationId = reservationId;
             var result = _reservationService.ForceRescheduleScheduledReservation(request, currentUser);
             return Ok(result);
@@ -117,11 +89,6 @@ namespace sql.Controllers.Api
         public IActionResult ForceCancelQueue(int queueId)
         {
             var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.OperationFailure("您沒有管理員權限。"));
-            }
-
             var success = _queueService.ForceCancelQueue(queueId, currentUser);
             return Ok(success
                 ? ApiResponseFactory.OperationSuccess("管理者已成功移除排隊紀錄。")
@@ -131,12 +98,6 @@ namespace sql.Controllers.Api
         [HttpGet("action-logs")]
         public IActionResult GetAdminActionLogs([FromQuery] AdminActionLogFilter filter)
         {
-            var currentUser = _currentUserService.GetCurrentUser();
-            if (!currentUser.IsManager)
-            {
-                return Unauthorized(ApiResponseFactory.DataFailure<AdminActionLogQueryResult>("您沒有管理員權限。"));
-            }
-
             var result = _adminActionLogService.GetLogs(filter);
             return Ok(ApiResponseFactory.DataSuccess(result));
         }

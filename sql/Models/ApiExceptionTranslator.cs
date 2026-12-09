@@ -4,13 +4,13 @@
     // 新手可以把它理解成「技術錯誤 -> 使用者語言」的轉接器。
     //
     // 安全原則：
-    // - 只有「我們自己丟出的業務規則錯誤」（ArgumentException、InvalidOperationException，
+    // - 只有「我們自己丟出的業務規則錯誤」（BusinessRuleException 與其子類別，
     //   訊息是我們寫好的中文）才可以原文顯示給使用者。
     // - 資料庫錯誤（SqlException）、空值錯誤等系統例外，原文可能含資料表名稱、SQL 片段或路徑，
     //   一律換成通用訊息，細節只寫進 log。
     // - 呼叫端常寫成 ToUserMessage(ex, ex.Message)，等於想把原文當預設值；
     //   這裡會辨識這種寫法，系統例外時改回通用訊息，所以呼叫端不用逐一修改。
-    // 之後若新增自訂的業務例外類別，加到 IsBusinessRuleException 即可。
+    // 之後若新增自訂的業務例外類別，讓它繼承 BusinessRuleException 即可。
     public static class ApiExceptionTranslator
     {
         private const string GenericMessage = "系統發生錯誤，請聯繫管理員";
@@ -42,15 +42,11 @@
             return defaultMessage;
         }
 
-        // 只認「型別剛好是」這兩種，不包含子類別：
-        // ArgumentNullException、ObjectDisposedException 等子類別的訊息是框架英文原文，不適合給使用者看。
+        // 只認 BusinessRuleException（含子類別，例如等不到設備鎖的 EquipmentBusyException）。
+        // ArgumentException、InvalidOperationException 不再視為業務錯誤：框架與 SqlClient 也會丟，訊息是英文且可能含內部細節。
         private static bool IsBusinessRuleException(Exception exception)
         {
-            var type = exception.GetType();
-            return type == typeof(ArgumentException)
-                || type == typeof(InvalidOperationException)
-                // 等不到設備鎖（同一台設備同時操作太多）：訊息是「目前使用人數較多，請稍後再試。」
-                || exception is sql.Repositories.EquipmentBusyException;
+            return exception is BusinessRuleException;
         }
     }
 }

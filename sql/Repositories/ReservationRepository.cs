@@ -1,4 +1,5 @@
-﻿using Microsoft.Data.SqlClient;
+﻿using Dapper;
+using Microsoft.Data.SqlClient;
 using sql.Models;
 using sql.Services;
 
@@ -8,6 +9,49 @@ namespace sql.Repositories
     // 這樣 Service 不需要知道 SQL 長什麼樣子，分工會更清楚。
     public class ReservationRepository
     {
+        // ── 查詢用的共用 SELECT（已改用 Dapper，依「欄位名稱 = 屬性名稱」自動填入物件）──
+        // 型別說明：AvailableTime 欄位是 smallint，DTO 屬性是 int，所以在 SQL 先 CAST 成 INT，對應更直接。
+
+        // 使用中清單（會員自己的、後台全部的共用）。
+        private const string ActiveReservationSelectSql = @"
+                SELECT r.Id,
+                       r.EquipmentId,
+                       e.equipmentName AS EquipmentName,
+                       r.UserId,
+                       r.StartTime,
+                       CAST(e.AvailableTime AS INT) AS AvailableTime,
+                       r.ReservationTime,
+                       r.Status
+                FROM Reservations r
+                INNER JOIN Equipment e ON r.EquipmentId = e.Id";
+
+        // 未來預約清單（會員自己的、後台全部的共用）；先讀成 ScheduledReservationRow，再補上風險估算。
+        private const string ScheduledReservationSelectSql = @"
+                SELECT r.Id,
+                       r.EquipmentId,
+                       e.equipmentName AS EquipmentName,
+                       r.UserId,
+                       r.ReservationTime,
+                       r.ReservedStartTime,
+                       r.ReservedEndTime,
+                       r.DurationMinutes,
+                       r.Status
+                FROM Reservations r
+                INNER JOIN Equipment e ON r.EquipmentId = e.Id";
+
+        // 排隊清單（會員自己的、後台全部的共用）；QueueType 舊資料為 NULL 時視為 1（一般排隊）。
+        private const string WaitingReservationSelectSql = @"
+                SELECT wq.Id,
+                       wq.EquipmentId,
+                       e.equipmentName AS EquipmentName,
+                       wq.UserId,
+                       wq.QueueTime,
+                       wq.Position,
+                       CAST(e.AvailableTime AS INT) AS AverageUsageTime,
+                       ISNULL(wq.QueueType, 1) AS QueueType
+                FROM WaitingQueue wq
+                INNER JOIN Equipment e ON wq.EquipmentId = e.Id";
+
         private readonly DBmanager _dbManager;
         private readonly EquipmentStateNotifier _equipmentStateNotifier;
         private readonly QueueProcessingCoordinator _queueProcessingCoordinator;
@@ -211,9 +255,7 @@ namespace sql.Repositories
                 }
 
                 using var connection = _dbManager.CreateConnection();
-                connection.Open();
-
-                using var insertCmd = new SqlCommand(@"
+                connection.Execute(@"
                     INSERT INTO Reservations
                     (
                         EquipmentId,
@@ -241,24 +283,23 @@ namespace sql.Repositories
                         @ReservedEndTime,
                         @DurationMinutes,
                         @ReservationType
-                    )", connection);
-
-                insertCmd.Parameters.AddWithValue("@EquipmentId", request.EquipmentId);
-                insertCmd.Parameters.AddWithValue("@UserId", userKey);
-                insertCmd.Parameters.AddWithValue("@StartTime", reservedStartTime);
-                insertCmd.Parameters.AddWithValue("@EndTime", DBNull.Value);
-                insertCmd.Parameters.AddWithValue("@ReservationTime", taiwanTime);
-                insertCmd.Parameters.AddWithValue(
-                    "@Status",
-                    (int)(forecast.QueueExpected
-                        ? ReservationStatus.ScheduledQueueExpected
-                        : ReservationStatus.Scheduled));
-                insertCmd.Parameters.AddWithValue("@CreatedAt", taiwanTime);
-                insertCmd.Parameters.AddWithValue("@ReservedStartTime", reservedStartTime);
-                insertCmd.Parameters.AddWithValue("@ReservedEndTime", reservedEndTime);
-                insertCmd.Parameters.AddWithValue("@DurationMinutes", equipment.AvailableTime);
-                insertCmd.Parameters.AddWithValue("@ReservationType", forecast.QueueExpected ? 3 : 2);
-                insertCmd.ExecuteNonQuery();
+                    )",
+                    new
+                    {
+                        EquipmentId = request.EquipmentId,
+                        UserId = userKey,
+                        StartTime = reservedStartTime,
+                        EndTime = (DateTime?)null, // 未來預約還沒結束，存 NULL
+                        ReservationTime = taiwanTime,
+                        Status = (int)(forecast.QueueExpected
+                            ? ReservationStatus.ScheduledQueueExpected
+                            : ReservationStatus.Scheduled),
+                        CreatedAt = taiwanTime,
+                        ReservedStartTime = reservedStartTime,
+                        ReservedEndTime = reservedEndTime,
+                        DurationMinutes = (int)equipment.AvailableTime,
+                        ReservationType = forecast.QueueExpected ? 3 : 2 // 2 = 未來預約、3 = 未來預約（預估需排隊）
+                    });
 
                 return new ReservationResult
                 {
@@ -290,35 +331,32 @@ namespace sql.Repositories
         public bool CancelReservation(int reservationId, string userKey)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
+            connection.Open(); // 查狀態與更新共用同一條連線
 
-            using var checkCmd = new SqlCommand(
+            var statusValue = connection.ExecuteScalar<int?>(
                 "SELECT Status FROM Reservations WHERE Id = @Id AND UserId = @UserId",
-                connection);
-            checkCmd.Parameters.AddWithValue("@Id", reservationId);
-            checkCmd.Parameters.AddWithValue("@UserId", userKey);
-
-            var statusValue = checkCmd.ExecuteScalar();
+                new { Id = reservationId, UserId = userKey });
             if (statusValue == null)
             {
                 return false;
             }
 
-            var currentStatus = (ReservationStatus)Convert.ToInt32(statusValue);
+            var currentStatus = (ReservationStatus)statusValue.Value;
 
             // UPDATE 加上「狀態仍是剛才讀到的狀態」：
             // 讀取和更新之間，背景服務可能已把未來預約轉成使用中。沒有這個條件，
             // 會把使用中的紀錄改成已取消，卻因為 currentStatus 是舊值而不觸發補位，人數算錯。
             // 狀態已變時影響 0 筆、回傳 false，使用者重新整理後再取消即可。
-            using var updateCmd = new SqlCommand(
+            // 注意：這裡沿用改寫前的 DateTime.Now（伺服器時間），不是台灣時間；正式站主機就在台灣時區，所以結果相同。
+            var rowsAffected = connection.Execute(
                 "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id AND Status = @CurrentStatus",
-                connection);
-            updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Cancelled);
-            updateCmd.Parameters.AddWithValue("@EndTime", DateTime.Now);
-            updateCmd.Parameters.AddWithValue("@Id", reservationId);
-            updateCmd.Parameters.AddWithValue("@CurrentStatus", (int)currentStatus);
-
-            var rowsAffected = updateCmd.ExecuteNonQuery();
+                new
+                {
+                    Status = (int)ReservationStatus.Cancelled,
+                    EndTime = DateTime.Now,
+                    Id = reservationId,
+                    CurrentStatus = (int)currentStatus
+                });
             if (rowsAffected <= 0)
             {
                 return false;
@@ -345,29 +383,20 @@ namespace sql.Repositories
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            using var checkCmd = new SqlCommand(
+            var result = connection.ExecuteScalar<byte?>(
                 "SELECT EquipmentId FROM Reservations WHERE Id = @Id AND UserId = @UserId AND Status = @Status",
-                connection);
-            checkCmd.Parameters.AddWithValue("@Id", reservationId);
-            checkCmd.Parameters.AddWithValue("@UserId", userKey);
-            checkCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            var result = checkCmd.ExecuteScalar();
+                new { Id = reservationId, UserId = userKey, Status = (int)ReservationStatus.InProgress });
             if (result == null)
             {
                 return false;
             }
 
-            var equipmentId = (byte)result;
+            var equipmentId = result.Value;
 
-            using var updateCmd = new SqlCommand(
+            // 和取消一樣沿用改寫前的 DateTime.Now。
+            var rowsAffected = connection.Execute(
                 "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id",
-                connection);
-            updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Completed);
-            updateCmd.Parameters.AddWithValue("@EndTime", DateTime.Now);
-            updateCmd.Parameters.AddWithValue("@Id", reservationId);
-
-            var rowsAffected = updateCmd.ExecuteNonQuery();
+                new { Status = (int)ReservationStatus.Completed, EndTime = DateTime.Now, Id = reservationId });
             if (rowsAffected <= 0)
             {
                 return false;
@@ -384,36 +413,33 @@ namespace sql.Repositories
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            using var checkCmd = new SqlCommand(
+            var result = connection.ExecuteScalar<byte?>(
                 "SELECT EquipmentId FROM Reservations WHERE Id = @Id AND Status = @Status",
-                connection);
-            checkCmd.Parameters.AddWithValue("@Id", reservationId);
-            checkCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            var result = checkCmd.ExecuteScalar();
+                new { Id = reservationId, Status = (int)ReservationStatus.InProgress });
             if (result == null)
             {
                 return false;
             }
 
-            var equipmentId = (byte)result;
+            var equipmentId = result.Value;
 
-            using var updateCmd = new SqlCommand(@"
+            var rowsAffected = connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status,
                     EndTime = @EndTime,
                     ActualEndTime = @ActualEndTime,
                     EndedByType = @EndedByType,
                     EndedByUserId = @EndedByUserId
-                WHERE Id = @Id", connection);
-            updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Completed);
-            updateCmd.Parameters.AddWithValue("@EndTime", RepositorySqlHelper.GetTaiwanTime());
-            updateCmd.Parameters.AddWithValue("@ActualEndTime", RepositorySqlHelper.GetTaiwanTime());
-            updateCmd.Parameters.AddWithValue("@EndedByType", 2);
-            updateCmd.Parameters.AddWithValue("@EndedByUserId", managerUserId.HasValue ? (object)managerUserId.Value : DBNull.Value);
-            updateCmd.Parameters.AddWithValue("@Id", reservationId);
-
-            var rowsAffected = updateCmd.ExecuteNonQuery();
+                WHERE Id = @Id",
+                new
+                {
+                    Status = (int)ReservationStatus.Completed,
+                    EndTime = RepositorySqlHelper.GetTaiwanTime(),
+                    ActualEndTime = RepositorySqlHelper.GetTaiwanTime(),
+                    EndedByType = 2, // 2 = 管理者結束
+                    EndedByUserId = managerUserId, // null 會存成資料庫的 NULL
+                    Id = reservationId
+                });
             if (rowsAffected <= 0)
             {
                 return false;
@@ -431,40 +457,43 @@ namespace sql.Repositories
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            using var checkCmd = new SqlCommand(@"
+            var scheduledStatuses = new
+            {
+                ScheduledStatus = (int)ReservationStatus.Scheduled,
+                ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+            };
+
+            var result = connection.ExecuteScalar<byte?>(@"
                 SELECT EquipmentId
                 FROM Reservations
                 WHERE Id = @Id
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-            checkCmd.Parameters.AddWithValue("@Id", reservationId);
-            checkCmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            checkCmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-
-            var result = checkCmd.ExecuteScalar();
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                new { Id = reservationId, scheduledStatuses.ScheduledStatus, scheduledStatuses.ScheduledQueueExpectedStatus });
             if (result == null)
             {
                 return false;
             }
 
-            using var updateCmd = new SqlCommand(@"
+            // 更新時再檢查一次狀態：讀取之後背景服務可能已把它轉成使用中，
+            // 這時不可以改成已取消，否則使用中人數少算、可能超賣。
+            return connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status,
                     CancelledAt = @CancelledAt,
                     CancelReason = @CancelReason,
                     CancelledByUserId = @CancelledByUserId
                 WHERE Id = @Id
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-            // 更新時再檢查一次狀態：讀取之後背景服務可能已把它轉成使用中，
-            // 這時不可以改成已取消，否則使用中人數少算、可能超賣。
-            updateCmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            updateCmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            updateCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Cancelled);
-            updateCmd.Parameters.AddWithValue("@CancelledAt", RepositorySqlHelper.GetTaiwanTime());
-            updateCmd.Parameters.AddWithValue("@CancelReason", "管理者於後台取消未來預約");
-            updateCmd.Parameters.AddWithValue("@CancelledByUserId", managerUserId.HasValue ? (object)managerUserId.Value : DBNull.Value);
-            updateCmd.Parameters.AddWithValue("@Id", reservationId);
-
-            return updateCmd.ExecuteNonQuery() > 0;
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                new
+                {
+                    scheduledStatuses.ScheduledStatus,
+                    scheduledStatuses.ScheduledQueueExpectedStatus,
+                    Status = (int)ReservationStatus.Cancelled,
+                    CancelledAt = RepositorySqlHelper.GetTaiwanTime(),
+                    CancelReason = "管理者於後台取消未來預約",
+                    CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
+                    Id = reservationId
+                }) > 0;
         }
 
         // 管理者調整未來預約時段時，要重新套用一遍未來預約規則。
@@ -511,9 +540,10 @@ namespace sql.Repositories
                 }
 
                 using var connection = _dbManager.CreateConnection();
-                connection.Open();
 
-                using var updateCmd = new SqlCommand(@"
+                // 只允許調整「尚未開始」的未來預約：
+                // 如果背景服務剛好把它轉成使用中，沒有這個條件會被改回未來預約並清掉實際開始時間。
+                var updated = connection.Execute(@"
                     UPDATE Reservations
                     SET StartTime = @StartTime,
                         ReservedStartTime = @ReservedStartTime,
@@ -530,24 +560,23 @@ namespace sql.Repositories
                         EndedByType = NULL,
                         EndedByUserId = NULL
                     WHERE Id = @Id
-                      AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-                // 只允許調整「尚未開始」的未來預約：
-                // 如果背景服務剛好把它轉成使用中，沒有這個條件會被改回未來預約並清掉實際開始時間。
-                updateCmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-                updateCmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-                updateCmd.Parameters.AddWithValue("@StartTime", evaluation.ReservedStartTime);
-                updateCmd.Parameters.AddWithValue("@ReservedStartTime", evaluation.ReservedStartTime);
-                updateCmd.Parameters.AddWithValue("@ReservedEndTime", evaluation.ReservedEndTime);
-                updateCmd.Parameters.AddWithValue("@DurationMinutes", evaluation.Equipment!.AvailableTime);
-                updateCmd.Parameters.AddWithValue(
-                    "@Status",
-                    (int)(evaluation.Forecast.QueueExpected
-                        ? ReservationStatus.ScheduledQueueExpected
-                        : ReservationStatus.Scheduled));
-                updateCmd.Parameters.AddWithValue("@ReservationType", evaluation.Forecast.QueueExpected ? 3 : 2);
-                updateCmd.Parameters.AddWithValue("@Id", evaluation.ExistingReservation.Id);
+                      AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                    new
+                    {
+                        ScheduledStatus = (int)ReservationStatus.Scheduled,
+                        ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                        StartTime = evaluation.ReservedStartTime,
+                        ReservedStartTime = evaluation.ReservedStartTime,
+                        ReservedEndTime = evaluation.ReservedEndTime,
+                        DurationMinutes = (int)evaluation.Equipment!.AvailableTime,
+                        Status = (int)(evaluation.Forecast.QueueExpected
+                            ? ReservationStatus.ScheduledQueueExpected
+                            : ReservationStatus.Scheduled),
+                        ReservationType = evaluation.Forecast.QueueExpected ? 3 : 2,
+                        Id = evaluation.ExistingReservation.Id
+                    });
 
-                if (updateCmd.ExecuteNonQuery() <= 0)
+                if (updated <= 0)
                 {
                     return new ReservationResult
                     {
@@ -639,15 +668,18 @@ namespace sql.Repositories
                         // WHERE 加上「目前仍是使用中」：
                         // 從查詢到更新之間，使用者可能已經自己結束或被管理者取消，
                         // 沒有這個條件會把已取消的紀錄改回已完成，還會多觸發一次補位。
-                        using var updateCmd = new SqlCommand(@"
+                        var updated = connection.Execute(@"
                             UPDATE Reservations
                             SET Status = @CompletedStatus, EndTime = @EndTime
-                            WHERE Id = @Id AND Status = @InProgressStatus", connection);
-                        updateCmd.Parameters.AddWithValue("@CompletedStatus", (int)ReservationStatus.Completed);
-                        updateCmd.Parameters.AddWithValue("@InProgressStatus", (int)ReservationStatus.InProgress);
-                        updateCmd.Parameters.AddWithValue("@EndTime", RepositorySqlHelper.GetTaiwanTime());
-                        updateCmd.Parameters.AddWithValue("@Id", reservation.Id);
-                        if (updateCmd.ExecuteNonQuery() == 0)
+                            WHERE Id = @Id AND Status = @InProgressStatus",
+                            new
+                            {
+                                CompletedStatus = (int)ReservationStatus.Completed,
+                                InProgressStatus = (int)ReservationStatus.InProgress,
+                                EndTime = RepositorySqlHelper.GetTaiwanTime(),
+                                Id = reservation.Id
+                            });
+                        if (updated == 0)
                         {
                             // 已經被別的流程處理過了，這裡不用再補位。
                             continue;
@@ -681,150 +713,76 @@ namespace sql.Repositories
             // 先清掉過期資料，再查目前使用中的資料，避免畫面顯示舊狀態。
             AutoCompleteExpiredReservations();
 
-            var activeReservations = new List<ActiveReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT r.*, e.equipmentName, e.AvailableTime
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
+            // 會員自己的清單原本就不填 StatusText / StatusCssClass（畫面自己顯示），維持原樣。
+            return connection.Query<ActiveReservationItem>(
+                ActiveReservationSelectSql + @"
                 WHERE r.UserId = @UserId AND r.Status = @Status
-                ORDER BY r.StartTime DESC", connection);
-
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                activeReservations.Add(new ActiveReservationItem
-                {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    StartTime = reader.GetDateTime(reader.GetOrdinal("StartTime")),
-                    AvailableTime = reader.GetInt16(reader.GetOrdinal("AvailableTime")),
-                    ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
-                    Status = reader.GetInt32(reader.GetOrdinal("Status"))
-                });
-            }
-
-            return activeReservations;
+                ORDER BY r.StartTime DESC",
+                new { UserId = userKey, Status = (int)ReservationStatus.InProgress }).ToList();
         }
 
         public List<ScheduledReservationItem> GetScheduledReservations(string userKey)
         {
-            var scheduledReservations = new List<ScheduledReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT r.Id,
-                       r.EquipmentId,
-                       e.equipmentName,
-                       r.UserId,
-                       r.ReservationTime,
-                       r.ReservedStartTime,
-                       r.ReservedEndTime,
-                       r.DurationMinutes,
-                       r.Status
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
+            var rows = connection.Query<ScheduledReservationRow>(
+                ScheduledReservationSelectSql + @"
                 WHERE r.UserId = @UserId
                   AND r.Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
-                ORDER BY r.ReservedStartTime ASC", connection);
+                ORDER BY r.ReservedStartTime ASC",
+                new
+                {
+                    UserId = userKey,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+                }).ToList();
 
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                scheduledReservations.Add(CreateScheduledReservationItem(reader));
-            }
-
-            return scheduledReservations;
+            // 先把查詢結果全部讀完、關掉連線，再逐筆估算風險（估算本身會再查資料庫）。
+            return rows.Select(CreateScheduledReservationItem).ToList();
         }
 
         public List<WaitingReservationItem> GetWaitingQueues(string userKey)
         {
-            var waitingQueues = new List<WaitingReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT wq.*, e.equipmentName, e.AvailableTime as AverageUsageTime
-                FROM WaitingQueue wq
-                INNER JOIN Equipment e ON wq.EquipmentId = e.Id
+            var items = connection.Query<WaitingReservationItem>(
+                WaitingReservationSelectSql + @"
                 WHERE wq.UserId = @UserId
-                ORDER BY COALESCE(wq.QueuePosition, wq.Position)", connection);
+                ORDER BY COALESCE(wq.QueuePosition, wq.Position)",
+                new { UserId = userKey }).ToList();
 
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                waitingQueues.Add(new WaitingReservationItem
-                {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    QueueTime = reader.GetDateTime(reader.GetOrdinal("QueueTime")),
-                    Position = reader.GetInt32(reader.GetOrdinal("Position")),
-                    AverageUsageTime = reader.GetInt16(reader.GetOrdinal("AverageUsageTime")),
-                    QueueType = reader.IsDBNull(reader.GetOrdinal("QueueType"))
-                        ? 1
-                        : reader.GetInt32(reader.GetOrdinal("QueueType")),
-                    QueueTypeText = ReservationDisplayHelper.GetQueueTypeText(
-                        reader.IsDBNull(reader.GetOrdinal("QueueType"))
-                            ? 1
-                            : reader.GetInt32(reader.GetOrdinal("QueueType")))
-                });
-            }
-
-            return waitingQueues;
+            return FillQueueTypeText(items);
         }
 
         public List<HistoryReservationItem> GetHistoryReservations(string userKey)
         {
-            var historyReservations = new List<HistoryReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT r.*, e.equipmentName
+            var items = connection.Query<HistoryReservationItem>(@"
+                SELECT r.Id,
+                       r.EquipmentId,
+                       e.equipmentName AS EquipmentName,
+                       r.UserId,
+                       r.StartTime,
+                       r.EndTime,
+                       r.ReservationTime,
+                       r.Status
                 FROM Reservations r
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
                 WHERE r.UserId = @UserId AND r.Status IN (@CompletedStatus, @CancelledStatus)
-                ORDER BY r.ReservationTime DESC", connection);
-
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@CompletedStatus", (int)ReservationStatus.Completed);
-            cmd.Parameters.AddWithValue("@CancelledStatus", (int)ReservationStatus.Cancelled);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                historyReservations.Add(new HistoryReservationItem
+                ORDER BY r.ReservationTime DESC",
+                new
                 {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    StartTime = reader.IsDBNull(reader.GetOrdinal("StartTime")) ? null : reader.GetDateTime(reader.GetOrdinal("StartTime")),
-                    EndTime = reader.IsDBNull(reader.GetOrdinal("EndTime")) ? null : reader.GetDateTime(reader.GetOrdinal("EndTime")),
-                    ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
-                    Status = reader.GetInt32(reader.GetOrdinal("Status")),
-                    StatusText = ReservationDisplayHelper.GetStatusText(reader.GetInt32(reader.GetOrdinal("Status"))),
-                    StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(reader.GetInt32(reader.GetOrdinal("Status")))
-                });
+                    UserId = userKey,
+                    CompletedStatus = (int)ReservationStatus.Completed,
+                    CancelledStatus = (int)ReservationStatus.Cancelled
+                }).ToList();
+
+            foreach (var item in items)
+            {
+                item.StatusText = ReservationDisplayHelper.GetStatusText(item.Status);
+                item.StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(item.Status);
             }
 
-            return historyReservations;
+            return items;
         }
 
         // 歷史紀錄超過一個月後，這裡會在載入我的預約前先做一次清理。
@@ -832,140 +790,75 @@ namespace sql.Repositories
         public void DeleteHistoryReservationsOlderThan(string userKey, DateTime cutoffTime)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            connection.Execute(@"
                 DELETE FROM Reservations
                 WHERE UserId = @UserId
                   AND Status IN (@CompletedStatus, @CancelledStatus)
-                  AND ReservationTime < @CutoffTime", connection);
-
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@CompletedStatus", (int)ReservationStatus.Completed);
-            cmd.Parameters.AddWithValue("@CancelledStatus", (int)ReservationStatus.Cancelled);
-            cmd.Parameters.AddWithValue("@CutoffTime", cutoffTime);
-
-            connection.Open();
-            cmd.ExecuteNonQuery();
+                  AND ReservationTime < @CutoffTime",
+                new
+                {
+                    UserId = userKey,
+                    CompletedStatus = (int)ReservationStatus.Completed,
+                    CancelledStatus = (int)ReservationStatus.Cancelled,
+                    CutoffTime = cutoffTime
+                });
         }
 
         public Equipment? GetEquipmentById(byte equipmentId)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
             return RepositorySqlHelper.GetEquipmentById(connection, equipmentId);
         }
 
         public int GetCurrentUsers(byte equipmentId)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
-
             return RepositorySqlHelper.GetCurrentUsers(connection, equipmentId);
         }
 
         public List<ScheduledReservationItem> GetAllScheduledReservations()
         {
-            var scheduledReservations = new List<ScheduledReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT r.Id,
-                       r.EquipmentId,
-                       e.equipmentName,
-                       r.UserId,
-                       r.ReservationTime,
-                       r.ReservedStartTime,
-                       r.ReservedEndTime,
-                       r.DurationMinutes,
-                       r.Status
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
+            var rows = connection.Query<ScheduledReservationRow>(
+                ScheduledReservationSelectSql + @"
                 WHERE r.Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
-                ORDER BY r.ReservedStartTime, r.Id", connection);
+                ORDER BY r.ReservedStartTime, r.Id",
+                new
+                {
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+                }).ToList();
 
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                scheduledReservations.Add(CreateScheduledReservationItem(reader));
-            }
-
-            return scheduledReservations;
+            return rows.Select(CreateScheduledReservationItem).ToList();
         }
 
         public List<ActiveReservationItem> GetAllActiveReservations()
         {
-            var activeReservations = new List<ActiveReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT r.*, e.equipmentName, e.AvailableTime
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
+            var items = connection.Query<ActiveReservationItem>(
+                ActiveReservationSelectSql + @"
                 WHERE r.Status = @Status
-                ORDER BY r.StartTime DESC", connection);
+                ORDER BY r.StartTime DESC",
+                new { Status = (int)ReservationStatus.InProgress }).ToList();
 
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            // 後台清單要顯示狀態文字與樣式。
+            foreach (var item in items)
             {
-                var status = reader.GetInt32(reader.GetOrdinal("Status"));
-                activeReservations.Add(new ActiveReservationItem
-                {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    StartTime = reader.GetDateTime(reader.GetOrdinal("StartTime")),
-                    AvailableTime = reader.GetInt16(reader.GetOrdinal("AvailableTime")),
-                    ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
-                    Status = status,
-                    StatusText = ReservationDisplayHelper.GetStatusText(status),
-                    StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(status)
-                });
+                item.StatusText = ReservationDisplayHelper.GetStatusText(item.Status);
+                item.StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(item.Status);
             }
 
-            return activeReservations;
+            return items;
         }
 
         public List<WaitingReservationItem> GetAllWaitingReservations()
         {
-            var waitingReservations = new List<WaitingReservationItem>();
-
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT wq.*, e.equipmentName, e.AvailableTime as AverageUsageTime
-                FROM WaitingQueue wq
-                INNER JOIN Equipment e ON wq.EquipmentId = e.Id
-                ORDER BY wq.EquipmentId, COALESCE(wq.QueuePosition, wq.Position)", connection);
+            var items = connection.Query<WaitingReservationItem>(
+                WaitingReservationSelectSql + @"
+                ORDER BY wq.EquipmentId, COALESCE(wq.QueuePosition, wq.Position)").ToList();
 
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var queueType = reader.IsDBNull(reader.GetOrdinal("QueueType"))
-                    ? 1
-                    : reader.GetInt32(reader.GetOrdinal("QueueType"));
-
-                waitingReservations.Add(new WaitingReservationItem
-                {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    QueueTime = reader.GetDateTime(reader.GetOrdinal("QueueTime")),
-                    Position = reader.GetInt32(reader.GetOrdinal("Position")),
-                    AverageUsageTime = reader.GetInt16(reader.GetOrdinal("AverageUsageTime")),
-                    QueueType = queueType,
-                    QueueTypeText = ReservationDisplayHelper.GetQueueTypeText(queueType)
-                });
-            }
-
-            return waitingReservations;
+            return FillQueueTypeText(items);
         }
 
         public EquipmentReservationChainResponse GetEquipmentReservationChain(byte equipmentId)
@@ -1007,26 +900,34 @@ namespace sql.Repositories
             int? excludeReservationId = null)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            return connection.ExecuteScalar<int>(@"
                 SELECT COUNT(*)
                 FROM Reservations
                 WHERE EquipmentId = @EquipmentId
                   AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
                   AND (@ExcludeReservationId IS NULL OR Id <> @ExcludeReservationId)
                   AND ReservedStartTime < @ReservedEndTime
-                  AND ReservedEndTime > @ReservedStartTime", connection);
+                  AND ReservedEndTime > @ReservedStartTime",
+                new
+                {
+                    EquipmentId = equipmentId,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                    ExcludeReservationId = excludeReservationId, // null 會送出資料庫的 NULL
+                    ReservedStartTime = reservedStartTime,
+                    ReservedEndTime = reservedEndTime
+                });
+        }
 
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            cmd.Parameters.AddWithValue(
-                "@ExcludeReservationId",
-                excludeReservationId.HasValue ? excludeReservationId.Value : DBNull.Value);
-            cmd.Parameters.AddWithValue("@ReservedStartTime", reservedStartTime);
-            cmd.Parameters.AddWithValue("@ReservedEndTime", reservedEndTime);
+        // 排隊類型的中文說明不在資料表，查完後補上（QueueType 為 NULL 的舊資料已在 SQL 換成 1）。
+        private static List<WaitingReservationItem> FillQueueTypeText(List<WaitingReservationItem> items)
+        {
+            foreach (var item in items)
+            {
+                item.QueueTypeText = ReservationDisplayHelper.GetQueueTypeText(item.QueueType);
+            }
 
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar());
+            return items;
         }
 
         // 這個檢查對應目前舊系統的規則：
@@ -1034,36 +935,25 @@ namespace sql.Repositories
         private bool HasActiveReservationForSameEquipment(byte equipmentId, string userKey)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            return connection.ExecuteScalar<int>(@"
                 SELECT COUNT(*)
                 FROM Reservations
                 WHERE EquipmentId = @EquipmentId
                   AND UserId = @UserId
-                  AND Status = @Status", connection);
-
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                  AND Status = @Status",
+                new { EquipmentId = equipmentId, UserId = userKey, Status = (int)ReservationStatus.InProgress }) > 0;
         }
 
         // 第二階段規則：若使用者已在其他設備使用中，先不要再建立未來預約。
         private bool HasAnyInProgressReservation(string userKey)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            return connection.ExecuteScalar<int>(@"
                 SELECT COUNT(*)
                 FROM Reservations
                 WHERE UserId = @UserId
-                  AND Status = @Status", connection);
-
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                  AND Status = @Status",
+                new { UserId = userKey, Status = (int)ReservationStatus.InProgress }) > 0;
         }
 
         // 同一個人在相同時間區間內，不應該有互相重疊的未來預約。
@@ -1074,43 +964,35 @@ namespace sql.Repositories
             int? excludeReservationId = null)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            return connection.ExecuteScalar<int>(@"
                 SELECT COUNT(*)
                 FROM Reservations
                 WHERE UserId = @UserId
                   AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
                   AND (@ExcludeReservationId IS NULL OR Id <> @ExcludeReservationId)
                   AND ReservedStartTime < @ReservedEndTime
-                  AND ReservedEndTime > @ReservedStartTime", connection);
-
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            cmd.Parameters.AddWithValue(
-                "@ExcludeReservationId",
-                excludeReservationId.HasValue ? excludeReservationId.Value : DBNull.Value);
-            cmd.Parameters.AddWithValue("@ReservedStartTime", reservedStartTime);
-            cmd.Parameters.AddWithValue("@ReservedEndTime", reservedEndTime);
-
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                  AND ReservedEndTime > @ReservedStartTime",
+                new
+                {
+                    UserId = userKey,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                    ExcludeReservationId = excludeReservationId, // null 會送出資料庫的 NULL
+                    ReservedStartTime = reservedStartTime,
+                    ReservedEndTime = reservedEndTime
+                }) > 0;
         }
 
         // 這個檢查是為了避免同一個人重複插入相同設備的排隊資料。
         private bool IsUserInWaitingQueue(byte equipmentId, string userKey)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
+            return connection.ExecuteScalar<int>(@"
                 SELECT COUNT(*)
                 FROM WaitingQueue
                 WHERE EquipmentId = @EquipmentId
-                  AND UserId = @UserId", connection);
-
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            cmd.Parameters.AddWithValue("@UserId", userKey);
-
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                  AND UserId = @UserId",
+                new { EquipmentId = equipmentId, UserId = userKey }) > 0;
         }
 
         // 這裡把未來預約建立前的推算邏輯集中在 Repository，
@@ -1184,13 +1066,9 @@ namespace sql.Repositories
         private int GetCurrentWaitingCount(byte equipmentId)
         {
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(
+            return connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
-                connection);
-
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            connection.Open();
-            return Convert.ToInt32(cmd.ExecuteScalar());
+                new { EquipmentId = equipmentId });
         }
 
         // 加入排隊的邏輯目前很適合先獨立成小方法，
@@ -1208,15 +1086,12 @@ namespace sql.Repositories
         {
             var queueTime = RepositorySqlHelper.GetTaiwanTime();
 
-            using var countCmd = new SqlCommand(
+            var queueCount = connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
-                connection);
-            countCmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-
-            var queueCount = Convert.ToInt32(countCmd.ExecuteScalar());
+                new { EquipmentId = equipmentId });
             var position = queueCount + 1;
 
-            using var insertCmd = new SqlCommand(@"
+            connection.Execute(@"
                 INSERT INTO WaitingQueue
                 (
                     EquipmentId,
@@ -1243,18 +1118,19 @@ namespace sql.Repositories
                     @QueuePosition,
                     @ExpectedAvailableTime
                 )",
-                connection);
-            insertCmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            insertCmd.Parameters.AddWithValue("@UserId", userKey);
-            insertCmd.Parameters.AddWithValue("@QueueTime", queueTime);
-            insertCmd.Parameters.AddWithValue("@Position", position);
-            insertCmd.Parameters.AddWithValue("@ReservationId", reservationId.HasValue ? reservationId.Value : DBNull.Value);
-            insertCmd.Parameters.AddWithValue("@QueueType", queueType);
-            insertCmd.Parameters.AddWithValue("@QueueStatus", 1);
-            insertCmd.Parameters.AddWithValue("@QueuedAt", queueTime);
-            insertCmd.Parameters.AddWithValue("@QueuePosition", position);
-            insertCmd.Parameters.AddWithValue("@ExpectedAvailableTime", DBNull.Value);
-            insertCmd.ExecuteNonQuery();
+                new
+                {
+                    EquipmentId = equipmentId,
+                    UserId = userKey,
+                    QueueTime = queueTime,
+                    Position = position,
+                    ReservationId = reservationId, // 一般排隊是 null → 存 NULL
+                    QueueType = queueType,
+                    QueueStatus = 1, // 1 = 排隊中
+                    QueuedAt = queueTime,
+                    QueuePosition = position,
+                    ExpectedAvailableTime = (DateTime?)null
+                });
 
             return position;
         }
@@ -1290,27 +1166,12 @@ namespace sql.Repositories
         // 用來在需要時取回一筆完整的預約資料。
         private Reservation? GetReservationById(int reservationId)
         {
+            // 只取改寫前有讀的 7 個欄位；Status 是 int，Dapper 會直接轉成 ReservationStatus 列舉。
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand("SELECT * FROM Reservations WHERE Id = @Id", connection);
-            cmd.Parameters.AddWithValue("@Id", reservationId);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            if (!reader.Read())
-            {
-                return null;
-            }
-
-            return new Reservation
-            {
-                Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                StartTime = reader.GetDateTime(reader.GetOrdinal("StartTime")),
-                EndTime = reader.IsDBNull(reader.GetOrdinal("EndTime")) ? null : reader.GetDateTime(reader.GetOrdinal("EndTime")),
-                ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
-                Status = (ReservationStatus)reader.GetInt32(reader.GetOrdinal("Status"))
-            };
+            return connection.QueryFirstOrDefault<Reservation>(@"
+                SELECT Id, EquipmentId, UserId, StartTime, EndTime, ReservationTime, Status
+                FROM Reservations
+                WHERE Id = @Id", new { Id = reservationId });
         }
 
         // 這個小工具專門給管理者調整未來預約使用。
@@ -1318,47 +1179,20 @@ namespace sql.Repositories
         // 這樣可以避免誤把已開始或已結束的預約拿去調整時段。
         private Reservation? GetManageableScheduledReservation(int reservationId)
         {
+            // 只取改寫前有讀的 11 個欄位（可為 NULL 的欄位對應到 Reservation 的可空屬性）。
             using var connection = _dbManager.CreateConnection();
-            using var cmd = new SqlCommand(@"
-                SELECT *
+            return connection.QueryFirstOrDefault<Reservation>(@"
+                SELECT Id, EquipmentId, UserId, StartTime, EndTime, ReservationTime, Status,
+                       ReservedStartTime, ReservedEndTime, DurationMinutes, ReservationType
                 FROM Reservations
                 WHERE Id = @Id
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-            cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-
-            connection.Open();
-            using var reader = cmd.ExecuteReader();
-            if (!reader.Read())
-            {
-                return null;
-            }
-
-            return new Reservation
-            {
-                Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                StartTime = reader.GetDateTime(reader.GetOrdinal("StartTime")),
-                EndTime = reader.IsDBNull(reader.GetOrdinal("EndTime"))
-                    ? null
-                    : reader.GetDateTime(reader.GetOrdinal("EndTime")),
-                ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
-                Status = (ReservationStatus)reader.GetInt32(reader.GetOrdinal("Status")),
-                ReservedStartTime = reader.IsDBNull(reader.GetOrdinal("ReservedStartTime"))
-                    ? null
-                    : reader.GetDateTime(reader.GetOrdinal("ReservedStartTime")),
-                ReservedEndTime = reader.IsDBNull(reader.GetOrdinal("ReservedEndTime"))
-                    ? null
-                    : reader.GetDateTime(reader.GetOrdinal("ReservedEndTime")),
-                DurationMinutes = reader.IsDBNull(reader.GetOrdinal("DurationMinutes"))
-                    ? null
-                    : reader.GetInt32(reader.GetOrdinal("DurationMinutes")),
-                ReservationType = reader.IsDBNull(reader.GetOrdinal("ReservationType"))
-                    ? null
-                    : reader.GetInt32(reader.GetOrdinal("ReservationType"))
-            };
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                new
+                {
+                    Id = reservationId,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+                });
         }
 
         // 這裡把「管理者調整時段前要做的檢查」集中起來，
@@ -1434,41 +1268,38 @@ namespace sql.Repositories
                 forecast.Message);
         }
 
-        private ScheduledReservationItem CreateScheduledReservationItem(SqlDataReader reader)
+        private ScheduledReservationItem CreateScheduledReservationItem(ScheduledReservationRow row)
         {
-            var reservationId = reader.GetInt32(reader.GetOrdinal("Id"));
-            var equipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId"));
-            var reservedStartTime = reader.GetDateTime(reader.GetOrdinal("ReservedStartTime"));
-            var reservedEndTime = reader.GetDateTime(reader.GetOrdinal("ReservedEndTime"));
-            var status = reader.GetInt32(reader.GetOrdinal("Status"));
-            var equipment = GetEquipmentById(equipmentId);
+            // ReservedStartTime / ReservedEndTime 在資料表可為 NULL，但未來預約一定有值；
+            // 真的遇到 NULL 時用 .Value 直接丟例外，和改寫前 reader.GetDateTime 的行為一樣，不默默變成 0001-01-01。
+            var reservedStartTime = row.ReservedStartTime!.Value;
+            var reservedEndTime = row.ReservedEndTime!.Value;
+            var equipment = GetEquipmentById(row.EquipmentId);
 
             var forecast = equipment == null
                 ? new FutureReservationForecast
                 {
                     Message = "無法取得設備資料，暫時無法估算風險摘要"
                 }
-                : BuildFutureReservationForecast(equipment, reservedStartTime, reservedEndTime, reservationId);
+                : BuildFutureReservationForecast(equipment, reservedStartTime, reservedEndTime, row.Id);
 
             return new ScheduledReservationItem
             {
-                Id = reservationId,
-                EquipmentId = equipmentId,
-                EquipmentName = reader.GetString(reader.GetOrdinal("equipmentName")),
-                UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                ReservationTime = reader.GetDateTime(reader.GetOrdinal("ReservationTime")),
+                Id = row.Id,
+                EquipmentId = row.EquipmentId,
+                EquipmentName = row.EquipmentName,
+                UserId = row.UserId,
+                ReservationTime = row.ReservationTime,
                 ReservedStartTime = reservedStartTime,
                 ReservedEndTime = reservedEndTime,
-                DurationMinutes = reader.IsDBNull(reader.GetOrdinal("DurationMinutes"))
-                    ? 0
-                    : reader.GetInt32(reader.GetOrdinal("DurationMinutes")),
-                Status = status,
-                StatusText = ReservationDisplayHelper.GetStatusText(status),
-                StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(status),
-                QueueExpected = status == (int)ReservationStatus.ScheduledQueueExpected || forecast.QueueExpected,
+                DurationMinutes = row.DurationMinutes ?? 0,
+                Status = row.Status,
+                StatusText = ReservationDisplayHelper.GetStatusText(row.Status),
+                StatusCssClass = ReservationDisplayHelper.GetStatusCssClass(row.Status),
+                QueueExpected = row.Status == (int)ReservationStatus.ScheduledQueueExpected || forecast.QueueExpected,
                 ReservedCapacityCount = forecast.ReservedCapacityCount,
                 ForecastWaitingCount = forecast.ForecastWaitingCount,
-                RiskSummary = BuildScheduledReservationRiskSummary(status, forecast)
+                RiskSummary = BuildScheduledReservationRiskSummary(row.Status, forecast)
             };
         }
 
@@ -1486,37 +1317,28 @@ namespace sql.Repositories
         // 這樣可以避免一邊讀取資料，一邊修改同一批資料造成流程混亂。
         private List<ExpiredReservationInfo> GetExpiredReservations(SqlConnection connection)
         {
-            var expiredReservations = new List<ExpiredReservationInfo>();
-
-            using var selectCmd = new SqlCommand(@"
+            // INNER JOIN 保證四個欄位都有值；若真的是 NULL，Dapper 會保留屬性的預設值（0 / 空字串），和改寫前一樣。
+            return connection.Query<ExpiredReservationInfo>(@"
                 SELECT r.Id, r.EquipmentId, r.UserId, e.AvailableTime
                 FROM Reservations r
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
                 WHERE r.Status = @Status
-                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime", connection);
-            selectCmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-            selectCmd.Parameters.AddWithValue("@CurrentTime", RepositorySqlHelper.GetTaiwanTime());
+                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime",
+                new { Status = (int)ReservationStatus.InProgress, CurrentTime = RepositorySqlHelper.GetTaiwanTime() }).ToList();
+        }
 
-            using var reader = selectCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                try
-                {
-                    expiredReservations.Add(new ExpiredReservationInfo
-                    {
-                        Id = reader.IsDBNull(reader.GetOrdinal("Id")) ? 0 : reader.GetInt32(reader.GetOrdinal("Id")),
-                        EquipmentId = reader.IsDBNull(reader.GetOrdinal("EquipmentId")) ? (byte)0 : reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                        UserId = reader.IsDBNull(reader.GetOrdinal("UserId")) ? string.Empty : reader.GetString(reader.GetOrdinal("UserId")),
-                        AvailableTime = reader.IsDBNull(reader.GetOrdinal("AvailableTime")) ? (short)0 : reader.GetInt16(reader.GetOrdinal("AvailableTime"))
-                    });
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"讀取過期預約資料時錯誤: {ex.Message}");
-                }
-            }
-
-            return expiredReservations;
+        // 未來預約查詢的原始資料列（還沒做風險估算）。
+        private class ScheduledReservationRow
+        {
+            public int Id { get; set; }
+            public byte EquipmentId { get; set; }
+            public string EquipmentName { get; set; } = string.Empty;
+            public string UserId { get; set; } = string.Empty;
+            public DateTime ReservationTime { get; set; }
+            public DateTime? ReservedStartTime { get; set; }
+            public DateTime? ReservedEndTime { get; set; }
+            public int? DurationMinutes { get; set; }
+            public int Status { get; set; }
         }
 
         private class ExpiredReservationInfo
@@ -1596,61 +1418,43 @@ namespace sql.Repositories
 
         private static List<DueScheduledReservationInfo> GetDueScheduledReservations(SqlConnection connection)
         {
-            var reservations = new List<DueScheduledReservationInfo>();
-
-            using var cmd = new SqlCommand(@"
+            // WHERE 已排除 ReservedStartTime 為 NULL 的資料，所以對應到不可空的 DateTime 沒有問題。
+            return connection.Query<DueScheduledReservationInfo>(@"
                 SELECT Id, EquipmentId, UserId, ReservedStartTime
                 FROM Reservations
                 WHERE Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
                   AND ReservedStartTime IS NOT NULL
                   AND ReservedStartTime <= @CurrentTime
-                ORDER BY ReservedStartTime, Id", connection);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            cmd.Parameters.AddWithValue("@CurrentTime", RepositorySqlHelper.GetTaiwanTime());
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                reservations.Add(new DueScheduledReservationInfo
+                ORDER BY ReservedStartTime, Id",
+                new
                 {
-                    Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                    EquipmentId = reader.GetByte(reader.GetOrdinal("EquipmentId")),
-                    UserId = reader.GetString(reader.GetOrdinal("UserId")),
-                    ReservedStartTime = reader.GetDateTime(reader.GetOrdinal("ReservedStartTime"))
-                });
-            }
-
-            return reservations;
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                    CurrentTime = RepositorySqlHelper.GetTaiwanTime()
+                }).ToList();
         }
 
         private static int GetWaitingQueueCount(SqlConnection connection, byte equipmentId)
         {
-            using var cmd = new SqlCommand(
+            return connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
-                connection);
-            cmd.Parameters.AddWithValue("@EquipmentId", equipmentId);
-            return Convert.ToInt32(cmd.ExecuteScalar());
+                new { EquipmentId = equipmentId });
         }
 
         private static bool IsReservationAlreadyInQueue(SqlConnection connection, int reservationId)
         {
-            using var cmd = new SqlCommand(
+            return connection.ExecuteScalar<int>(
                 "SELECT COUNT(*) FROM WaitingQueue WHERE ReservationId = @ReservationId",
-                connection);
-            cmd.Parameters.AddWithValue("@ReservationId", reservationId);
-            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                new { ReservationId = reservationId }) > 0;
         }
 
         // 查出某筆預約屬於哪一台設備，用來在讀取完整資料前先拿到正確的設備鎖。
         private byte? GetReservationEquipmentId(int reservationId)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
-            using var cmd = new SqlCommand("SELECT EquipmentId FROM Reservations WHERE Id = @Id", connection);
-            cmd.Parameters.AddWithValue("@Id", reservationId);
-            var value = cmd.ExecuteScalar();
-            return value == null || value == DBNull.Value ? null : Convert.ToByte(value);
+            return connection.ExecuteScalar<byte?>(
+                "SELECT EquipmentId FROM Reservations WHERE Id = @Id",
+                new { Id = reservationId });
         }
 
         // 只有「仍是未來預約狀態」的紀錄才轉成使用中；回傳是否真的有更新。
@@ -1658,35 +1462,39 @@ namespace sql.Repositories
         {
             var taiwanTime = RepositorySqlHelper.GetTaiwanTime();
 
-            using var cmd = new SqlCommand(@"
+            return connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status,
                     StartTime = @StartTime,
                     ActualStartTime = @ActualStartTime
                 WHERE Id = @Id
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.InProgress);
-            cmd.Parameters.AddWithValue("@StartTime", taiwanTime);
-            cmd.Parameters.AddWithValue("@ActualStartTime", taiwanTime);
-            cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            return cmd.ExecuteNonQuery() > 0;
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                new
+                {
+                    Status = (int)ReservationStatus.InProgress,
+                    StartTime = taiwanTime,
+                    ActualStartTime = taiwanTime,
+                    Id = reservationId,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+                }) > 0;
         }
 
         // 只有「仍是未來預約狀態」的紀錄才轉成排隊中；回傳是否真的有更新。
         private static bool MarkScheduledReservationAsWaiting(SqlConnection connection, int reservationId)
         {
-            using var cmd = new SqlCommand(@"
+            return connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status
                 WHERE Id = @Id
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)", connection);
-            cmd.Parameters.AddWithValue("@Status", (int)ReservationStatus.Waiting);
-            cmd.Parameters.AddWithValue("@Id", reservationId);
-            cmd.Parameters.AddWithValue("@ScheduledStatus", (int)ReservationStatus.Scheduled);
-            cmd.Parameters.AddWithValue("@ScheduledQueueExpectedStatus", (int)ReservationStatus.ScheduledQueueExpected);
-            return cmd.ExecuteNonQuery() > 0;
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)",
+                new
+                {
+                    Status = (int)ReservationStatus.Waiting,
+                    Id = reservationId,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
+                }) > 0;
         }
 
         private class DueScheduledReservationInfo

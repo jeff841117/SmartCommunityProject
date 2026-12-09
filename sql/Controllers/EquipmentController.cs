@@ -169,7 +169,7 @@ namespace sql.Controllers
                 _equipmentService.CreateEquipment(equipment);
                 return Json(ApiResponseFactory.OperationSuccess("新增設備成功"));
             }
-            catch (ArgumentException ex)
+            catch (BusinessRuleException ex)
             {
                 return Json(ApiResponseFactory.OperationFailure(ex.Message));
             }
@@ -211,7 +211,7 @@ namespace sql.Controllers
 
                 _equipmentService.CreateEquipment(equipment);
             }
-            catch (ArgumentException ex)
+            catch (BusinessRuleException ex)
             {
                 form.ErrorMessage = ex.Message;
                 return View(form);
@@ -281,7 +281,7 @@ namespace sql.Controllers
                     _equipmentService.UpdateEquipment(fallbackEquipment);
                     return Json(ApiResponseFactory.OperationSuccess("更新設備成功"));
                 }
-                catch (ArgumentException ex)
+                catch (BusinessRuleException ex)
                 {
                     return Json(ApiResponseFactory.OperationFailure(ex.Message));
                 }
@@ -308,7 +308,7 @@ namespace sql.Controllers
                 _equipmentService.UpdateEquipment(equipment);
                 return Json(ApiResponseFactory.OperationSuccess("更新設備成功"));
             }
-            catch (ArgumentException ex)
+            catch (BusinessRuleException ex)
             {
                 return Json(ApiResponseFactory.OperationFailure(ex.Message));
             }
@@ -722,7 +722,7 @@ namespace sql.Controllers
             catch (Exception e)
             {
                 _logger.LogError(e, "取得設備 {EquipmentId} 排隊資訊時發生錯誤", equipmentId);
-                return Json(ApiResponseFactory.DataFailure<QueueInfoResponse>(e.Message));
+                return Json(ApiResponseFactory.DataFailure<QueueInfoResponse>(ApiExceptionTranslator.ToUserMessage(e, "取得排隊資訊失敗，請稍後再試。")));
             }
         }
 

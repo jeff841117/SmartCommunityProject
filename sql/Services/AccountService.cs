@@ -58,6 +58,12 @@ namespace sql.Services
             return _accountRepository.GetAllAccounts();                                     //直接透過帳號資料存取層讀取所有帳號清單
         }
 
+        // 用帳號編號查單一帳號（找不到回 null），後台操作指定帳號時使用。
+        public account? GetAccountById(int id)
+        {
+            return _accountRepository.GetAccountById(id);
+        }
+
         public AccountManagementQueryResult GetAccounts(AccountManagementFilter filter)     //依照查詢條件取得帳號管理列表結果
         {
             return _accountRepository.GetAccounts(filter);                                  //把篩選條件交給資料存取層，回傳符合條件的帳號查詢結果
@@ -321,6 +327,7 @@ namespace sql.Services
                 var hashedPassword = PasswordHashHelper.HashPassword(passwordHolder, newPassword);
 
                 _accountRepository.UpdatePasswordByUserId(resetCode.UserId, hashedPassword);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, resetCode.UserId);   // 舊登入立刻失效，不等快取過期
                 _accountRepository.MarkPasswordResetCodeAsVerified(resetCode.Id);
                 _accountRepository.CancelActivePasswordResetCodes(resetCode.UserId, email);
                 _memoryCache.Remove(attemptKey);
@@ -369,6 +376,7 @@ namespace sql.Services
                 }
 
                 _accountRepository.UpdateAccount(user);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, user.id);             // 有改密碼時舊登入立刻失效
                 return new ApiDetailedOperationResponse
                 {
                     Success = true,
@@ -405,6 +413,7 @@ namespace sql.Services
             try
             {
                 _accountRepository.ToggleAccountStatus(id, isActive);
+                AppAuthentication.ForgetCachedAuthState(_memoryCache, id);                  // 停用後對方的登入立刻失效
                 return new ApiOperationResponse
                 {
                     Success = true,

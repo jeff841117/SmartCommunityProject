@@ -18,7 +18,7 @@
         <nav class="auth-navigation" aria-label="帳號導覽">
             <a asp-controller="Account" asp-action="Login" class="auth-nav-link"><span aria-hidden="true">←</span> 返回登入</a>
         </nav>
-        <form method="post" action="/Home/addAccount">
+        <form method="post" asp-antiforgery="true" action="/Home/addAccount">
             @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
             {
                 <div class="alert alert-danger" role="alert">

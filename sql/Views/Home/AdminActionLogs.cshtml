@@ -43,7 +43,7 @@
                 </div>
                 <div class="portal-user-panel">
                     <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
-                    <a href="/Account/Logout" class="portal-btn portal-btn-neutral">登出</a>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
                 </div>
             </div>
 

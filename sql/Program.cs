@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
@@ -112,6 +113,8 @@ builder.Services.AddScoped<FutureReservationPlanningService>();
 // 背景服務：固定時間檢查是否有過期預約需要自動結束。 
 builder.Services.AddHostedService<ExpiredReservationCheckerService>();
 // 忘記密碼寄信改在背景處理（見 PasswordResetEmailQueue 的說明）。佇列整個網站共用一份，所以是 Singleton。
+// 全域例外處理：API / AJAX 請求發生未處理的例外時，回傳統一格式的 JSON，不外洩例外原文（見 GlobalExceptionHandler）。
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<PasswordResetEmailQueue>();
 builder.Services.AddHostedService<PasswordResetEmailWorker>();
 
@@ -124,61 +127,73 @@ if (!builder.Environment.IsDevelopment())                           //判斷目�
     });
 }
 
-// 啟用 Session，設定閒置 30 分鐘過期，並限制 Session Cookie 僅供伺服器端存取。  目前登入者的臨時身分卡。
-builder.Services.AddSession(options =>                              //註冊 Session 服務
+// 登入狀態改用 Cookie 認證（取代原本的 Session），權限用 [Authorize] Policy 宣告（見 Services/AppAuthentication.cs）。
+builder.Services.AddAppAuthentication(builder.Configuration, builder.Environment);
+builder.Services.AddAppCsrfProtection(builder.Configuration, builder.Environment);   // CSRF 防護（見 Services/CsrfProtection.cs）
+
+// 正式站是「瀏覽器 --https--> Cloudflare --> cloudflared --http--> 本機網站」，網站本身收到的是 http。
+// cloudflared 會帶 X-Forwarded-Proto: https，這裡讓網站採信它，把請求視為 https，原因：
+// 1. 防偽 Cookie 設成一律 Secure，若網站以為是 http 會直接丟例外，有表單的頁面全部 500。
+// 2. 未登入導向登入頁、HSTS、UseHttpsRedirection 都依 Request.IsHttps 判斷。
+// 只採信 X-Forwarded-Proto；來源 IP 仍由限流政策讀 CF-Connecting-IP（見 Services/RateLimitPolicies.cs）。
+// 預設只信任本機（127.0.0.1 / ::1）送來的標頭，也就是同一台機器上的 cloudflared，外部偽造的標頭不會被採用。
+// 之後若 Proxy 不在本機（例如另一台主機或容器），要在 KnownProxies / KnownNetworks 加上它的位址。
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
-    options.IdleTimeout = TimeSpan.FromMinutes(30);                 //使用者如果 30 分鐘沒有操作，Session 就會過期
-    options.Cookie.HttpOnly = true;                                 //前端 JavaScript 不能直接讀取這個 Cookie
-    options.Cookie.IsEssential = true;                              //標記為必要 Cookie，即使使用者未同意非必要 Cookie，也可使用
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
 });
 
+// 只要 Cookie 是「一律 Secure」（非開發環境、且沒有用 Authentication:CookieSecure=false 開本機 http 測試模式），
+// 就把 http 請求轉到 https 的 443 埠。原因：
+// - 使用者用 http:// 進站時 Cloudflare 會帶 X-Forwarded-Proto: http，防偽系統看到 http 會丟例外變成 500。
+// - 網站本身只監聽 http，UseHttpsRedirection 找不到 https 埠就不會轉址，所以要明確指定 443（Cloudflare 對外的 https 埠）。
+// 判斷條件和 Services/AppAuthentication.cs、Services/CsrfProtection.cs 的 Secure 設定一致，之後若要改要三處一起改。
+if (!builder.Environment.IsDevelopment() && builder.Configuration.GetValue("Authentication:CookieSecure", true))
+{
+    builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
+}
+
 var app = builder.Build();                                          // 根據前面註冊的服務與設定建立 WebApplication 實例
+
+// 啟動時先把資料庫結構更新到最新版（見 Database/DatabaseMigrator.cs）。
+// 已執行過的腳本不會重跑；結構更新失敗會直接中止啟動，避免帶著錯誤的資料庫結構對外服務。
+// 若之後改成由部署流程另外執行 migration，可在設定檔把 Database:RunMigrationsOnStartup 設成 false。
+if (app.Configuration.GetValue("Database:RunMigrationsOnStartup", true))
+{
+    var migrationLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseMigration");
+    sql.Database.DatabaseMigrator.Migrate(new DBmanager(app.Configuration).ConnectionString, migrationLogger);
+}
+
+// 必須放在最前面：後面的 HSTS、HTTPS 導向、認證、防偽都要看到「已還原成 https」的請求。
+app.UseForwardedHeaders();
 
 // 設定請求處理管線。 非開發環境啟用統一錯誤頁與 HSTS，避免暴露詳細錯誤並強制使用 HTTPS
 if (!app.Environment.IsDevelopment())                               //判斷目前不是開發環境
 {
-    app.UseExceptionHandler("/Home/Error");                         //發生未處理錯誤時，轉到 /Home/Error
     app.UseHsts();                                                  //啟用 HTTP Strict Transport Security
 }
 
-// 全域例外處理：避免錯誤直接炸到使用者畫面上。 全域攔截未處理例外，記錄錯誤後依請求型態回傳 JSON 或導向錯誤頁
-app.Use(async (context, next) =>
-{
-    try
-    {
-        await next();
-    }
-    catch (Exception ex)
-    {
-        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
-        logger.LogError(ex, "發生未處理的異常");
+// 全域例外處理（所有環境都啟用，取代原本手寫的 try/catch 中介軟體）：
+// - API / AJAX 請求：由 GlobalExceptionHandler 回傳統一 JSON；業務規則錯誤回 400 + 原訊息，其他回 500 + 通用訊息。
+// - 一般頁面：導到 /Home/Error 中文錯誤頁。
+// 舊的手寫中介軟體把所有例外都回 500「系統發生錯誤」，連「設備不存在」這種使用者可以理解的錯誤也看不到，所以移除。
+app.UseExceptionHandler("/Home/Error");
 
-        if (context.Request.Path.StartsWithSegments("/api") ||
-            context.Request.Headers["X-Requested-With"] == "XMLHttpRequest")
-        {
-            context.Response.StatusCode = 500;
-            context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync("{\"success\":false,\"message\":\"系統發生錯誤\"}");
-        }
-        else
-        {
-            context.Response.Redirect("/Home/Error");
-        }
-    }
-});
 //  .NET 內建的流水線關卡（通常順序不能排錯）
 app.UseHttpsRedirection();  // 強制走 HTTPS
 app.UseStaticFiles();       // 讓網站可以直接提供 wwwroot 內的 CSS、JS、圖片等靜態檔
 app.UseRouting();           // 啟用路由解析
 app.UseRateLimiter();       // 限流必須放在 UseRouting 之後，才讀得到端點上的 [EnableRateLimiting]
+app.UseAuthentication();    // 讀取認證 Cookie，還原目前登入者（必須在 UseAuthorization 之前）
 app.UseAuthorization();     // 檢查你能不能進來 (權限檢查)
-app.UseSession();           // 啟用 Session，讓後續程式可以讀寫 HttpContext.Session
 
 app.UseSwagger();           //產生 Swagger JSON 文件
 app.UseSwaggerUI(options => 
 {
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "Smart Community Reservation API v1");  //啟用 Swagger 網頁介面
     options.RoutePrefix = "swagger";  //文件網址會對應到 /swagger
+    // CSRF 防護要求 /api 的 POST 帶 X-Requested-With 標頭；讓 Swagger 頁面送出的請求自動加上，展示時不用手動填。
+    options.UseRequestInterceptor("(request) => { request.headers['X-Requested-With'] = 'XMLHttpRequest'; return request; }");
 });
 
 app.MapControllers();       //讓標記式路由的 API Controller 生效
@@ -188,3 +203,6 @@ app.MapControllerRoute(
     pattern: "{controller=Account}/{action=Login}/{id?}");  //預設進入 AccountController 的 Login
 
 app.Run();                  //啟動應用程式，開始接收請求
+
+// 讓整合測試（WebApplicationFactory<Program>）可以從測試專案啟動整個網站。
+public partial class Program { }

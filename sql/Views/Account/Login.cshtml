@@ -25,7 +25,7 @@
                         <p class="mb-0">請登入您的帳號</p>
                     </div>
                     <div class="login-body">
-                        <form method="post">
+                        <form method="post" asp-antiforgery="true">
                             @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
                             {
                                 <div class="alert alert-danger" role="alert">

@@ -14,7 +14,7 @@
 <body>
     <div class="form-container">
         <h2>新增設備</h2>
-        <form method="post" action="/Equipment/addEquipment">
+        <form method="post" asp-antiforgery="true" action="/Equipment/addEquipment">
             @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
             {
                 <div class="alert alert-danger" role="alert">

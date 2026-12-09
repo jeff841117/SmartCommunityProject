@@ -39,7 +39,7 @@ namespace sql.Services
             var equipment = _equipmentService.GetEquipment(equipmentId);
             if (equipment == null)
             {
-                throw new InvalidOperationException("設備不存在");
+                throw new BusinessRuleException("設備不存在");
             }
 
             var currentTaiwanTime = RepositorySqlHelper.GetTaiwanTime();

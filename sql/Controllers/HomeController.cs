@@ -119,13 +119,15 @@ namespace sql.Controllers
             }
 
             var currentUser = GetCurrentUserInfo();
-            var targetUser = _accountService.GetAllAccounts().FirstOrDefault(user => user.id == id);
+            // 直接用編號查目標帳號。原本從 GetAllAccounts 清單裡找，但清單最多 100 筆，帳號一多就找不到後面的人。
+            var targetUser = _accountService.GetAccountById(id);
             if (targetUser == null)
             {
                 return Json(ApiResponseFactory.OperationFailure("找不到要更新的帳號"));
             }
 
-            if (!isActive && string.Equals(targetUser.userName, currentUser.UserName, StringComparison.OrdinalIgnoreCase))
+            // 用帳號編號判斷是不是自己（編號唯一且不會改，比比對帳號名稱更直接）。
+            if (!isActive && targetUser.id == currentUser.UserId)
             {
                 return Json(ApiResponseFactory.OperationFailure("不能停用目前登入中的帳號"));
             }
@@ -138,6 +140,7 @@ namespace sql.Controllers
         {
             // 前台註冊頁需要允許未登入使用者進入，否則從登入頁點「註冊新帳號」
             // 會被基底權限檢查重新導回登入頁，看起來像按鈕沒有反應。
+            // 註冊建立的帳號角色固定是 user（見下方 POST），不會因此取得管理權限。
             return View(new AddAccountFormViewModel());
         }
 
@@ -179,6 +182,7 @@ namespace sql.Controllers
         [HttpPost]
         public IActionResult addAccount(AddAccountFormViewModel form)
         {
+            // 公開註冊：不檢查登入身分；表單仍受全站 CSRF 驗證保護。
             if (!ModelState.IsValid)
             {
                 form.ErrorMessage = "請確認表單欄位是否填寫正確";
