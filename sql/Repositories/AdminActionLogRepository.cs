@@ -1,5 +1,5 @@
 using System.Text;
-using Microsoft.Data.SqlClient;
+using Dapper;
 using sql.Models;
 
 namespace sql.Repositories
@@ -8,6 +8,11 @@ namespace sql.Repositories
     // 1. 寫入操作紀錄
     // 2. 依篩選條件查詢操作紀錄
     // 3. 提供匯出用的資料清單
+    //
+    // 已改用 Dapper：
+    // - 查詢結果依「欄位名稱 = 屬性名稱」自動轉成 AdminActionLogListItem；
+    //   ActionTypeText / TargetTypeText 不在資料表裡，查完再用 AdminActionLogDisplayHelper 補上（見 FillDisplayText）。
+    // - 篩選參數用 DynamicParameters 依條件加入，和 BuildWhereClause 一一對應；新增篩選條件時兩邊要一起改。
     public class AdminActionLogRepository
     {
         private readonly DBmanager _dbManager;
@@ -20,9 +25,7 @@ namespace sql.Repositories
         public void CreateLog(AdminActionLogEntry entry)
         {
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
-
-            using var cmd = new SqlCommand(@"
+            connection.Execute(@"
                 INSERT INTO AdminActionLogs
                 (
                     AdminUserId,
@@ -40,52 +43,40 @@ namespace sql.Repositories
                     @TargetId,
                     @Reason,
                     @CreatedAt
-                )", connection);
-
-            cmd.Parameters.AddWithValue("@AdminUserId", entry.AdminUserId);
-            cmd.Parameters.AddWithValue("@ActionType", entry.ActionType);
-            cmd.Parameters.AddWithValue("@TargetType", entry.TargetType);
-            cmd.Parameters.AddWithValue("@TargetId", entry.TargetId);
-            cmd.Parameters.AddWithValue("@Reason", string.IsNullOrWhiteSpace(entry.Reason) ? DBNull.Value : entry.Reason);
-            cmd.Parameters.AddWithValue("@CreatedAt", RepositorySqlHelper.GetTaiwanTime());
-            cmd.ExecuteNonQuery();
+                )",
+                new
+                {
+                    entry.AdminUserId,
+                    entry.ActionType,
+                    entry.TargetType,
+                    entry.TargetId,
+                    // 空白原因存成 NULL（Dapper 會把 null 轉成資料庫的 NULL）。
+                    Reason = string.IsNullOrWhiteSpace(entry.Reason) ? null : entry.Reason,
+                    CreatedAt = RepositorySqlHelper.GetTaiwanTime()
+                });
         }
 
         public AdminActionLogQueryResult GetLogs(AdminActionLogFilter filter)
         {
             var normalizedFilter = NormalizeFilter(filter);
-            var logs = new List<AdminActionLogListItem>();
+            var whereClause = BuildWhereClause(normalizedFilter);
+            var parameters = BuildFilterParameters(normalizedFilter);
 
             using var connection = _dbManager.CreateConnection();
-            connection.Open();
+            connection.Open(); // 總數與資料兩個查詢共用同一條連線
 
-            var whereClause = BuildWhereClause(normalizedFilter);
-
-            using (var countCmd = new SqlCommand($@"
+            var totalCount = connection.ExecuteScalar<int>($@"
                 SELECT COUNT(1)
                 FROM AdminActionLogs l
                 LEFT JOIN member m ON l.AdminUserId = m.id
-                {whereClause}", connection))
-            {
-                AddFilterParameters(countCmd, normalizedFilter);
-                normalizedFilter.TotalCount = Convert.ToInt32(countCmd.ExecuteScalar());
-            }
+                {whereClause}", parameters);
 
-            using (var dataCmd = new SqlCommand(BuildPagedQuery(whereClause), connection))
-            {
-                AddFilterParameters(dataCmd, normalizedFilter);
-
-                using var reader = dataCmd.ExecuteReader();
-                while (reader.Read())
-                {
-                    logs.Add(ReadListItem(reader));
-                }
-            }
+            var logs = connection.Query<AdminActionLogListItem>(BuildPagedQuery(whereClause), parameters).ToList();
 
             return new AdminActionLogQueryResult
             {
-                Items = logs,
-                TotalCount = normalizedFilter.TotalCount,
+                Items = FillDisplayText(logs),
+                TotalCount = totalCount,
                 Page = normalizedFilter.Page,
                 PageSize = normalizedFilter.PageSize
             };
@@ -94,23 +85,14 @@ namespace sql.Repositories
         public List<AdminActionLogListItem> ExportLogs(AdminActionLogFilter filter, int maxRows = 1000)
         {
             var normalizedFilter = NormalizeFilter(filter);
-            var logs = new List<AdminActionLogListItem>();
-
-            using var connection = _dbManager.CreateConnection();
-            connection.Open();
-
             var whereClause = BuildWhereClause(normalizedFilter);
 
-            using var cmd = new SqlCommand(BuildExportQuery(whereClause, maxRows), connection);
-            AddFilterParameters(cmd, normalizedFilter, includePaging: false);
+            using var connection = _dbManager.CreateConnection();
+            var logs = connection.Query<AdminActionLogListItem>(
+                BuildExportQuery(whereClause, maxRows),
+                BuildFilterParameters(normalizedFilter, includePaging: false)).ToList();
 
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                logs.Add(ReadListItem(reader));
-            }
-
-            return logs;
+            return FillDisplayText(logs);
         }
 
         private static AdminActionLogFilterInternal NormalizeFilter(AdminActionLogFilter filter)
@@ -179,13 +161,16 @@ namespace sql.Repositories
             return sql.ToString();
         }
 
+        // 管理員名稱備援說明（兩個查詢共用）：
+        // member.userName 是 VARCHAR，ISNULL 會沿用第一個參數的型別，把「管理員#」轉成 VARCHAR，
+        // 在非中文定序的資料庫上會變成「???#」。改用 COALESCE（結果取較高的 NVARCHAR 型別）並加 N 前綴保留中文。
         private static string BuildPagedQuery(string whereClause)
         {
             return $@"
                 SELECT
                     l.Id,
                     l.AdminUserId,
-                    ISNULL(m.userName, CONCAT('管理員#', l.AdminUserId)) AS AdminUserName,
+                    COALESCE(m.userName, CONCAT(N'管理員#', l.AdminUserId)) AS AdminUserName,
                     l.ActionType,
                     l.TargetType,
                     l.TargetId,
@@ -204,7 +189,7 @@ namespace sql.Repositories
                 SELECT TOP ({maxRows})
                     l.Id,
                     l.AdminUserId,
-                    ISNULL(m.userName, CONCAT('管理員#', l.AdminUserId)) AS AdminUserName,
+                    COALESCE(m.userName, CONCAT(N'管理員#', l.AdminUserId)) AS AdminUserName,
                     l.ActionType,
                     l.TargetType,
                     l.TargetId,
@@ -216,68 +201,62 @@ namespace sql.Repositories
                 ORDER BY l.CreatedAt DESC, l.Id DESC";
         }
 
-        private static void AddFilterParameters(
-            SqlCommand cmd,
+        // 篩選參數：只加入 BuildWhereClause 有用到的參數，兩邊條件要保持一致。
+        private static DynamicParameters BuildFilterParameters(
             AdminActionLogFilterInternal filter,
             bool includePaging = true)
         {
+            var parameters = new DynamicParameters();
+
             if (!string.IsNullOrWhiteSpace(filter.AdminKeyword))
             {
-                cmd.Parameters.AddWithValue("@AdminKeyword", $"%{filter.AdminKeyword}%");
+                parameters.Add("AdminKeyword", $"%{filter.AdminKeyword}%");
             }
 
             if (filter.ActionType.HasValue)
             {
-                cmd.Parameters.AddWithValue("@ActionType", filter.ActionType.Value);
+                parameters.Add("ActionType", filter.ActionType.Value);
             }
 
             if (filter.TargetType.HasValue)
             {
-                cmd.Parameters.AddWithValue("@TargetType", filter.TargetType.Value);
+                parameters.Add("TargetType", filter.TargetType.Value);
             }
 
             if (!string.IsNullOrWhiteSpace(filter.Keyword))
             {
-                cmd.Parameters.AddWithValue("@Keyword", $"%{filter.Keyword}%");
+                parameters.Add("Keyword", $"%{filter.Keyword}%");
             }
 
             if (filter.StartDate.HasValue)
             {
-                cmd.Parameters.AddWithValue("@StartDate", filter.StartDate.Value);
+                parameters.Add("StartDate", filter.StartDate.Value);
             }
 
             if (filter.EndDate.HasValue)
             {
-                cmd.Parameters.AddWithValue("@EndExclusive", filter.EndDate.Value.AddDays(1));
+                parameters.Add("EndExclusive", filter.EndDate.Value.AddDays(1));
             }
 
             if (includePaging)
             {
-                cmd.Parameters.AddWithValue("@Offset", (filter.Page - 1) * filter.PageSize);
-                cmd.Parameters.AddWithValue("@PageSize", filter.PageSize);
+                parameters.Add("Offset", (filter.Page - 1) * filter.PageSize);
+                parameters.Add("PageSize", filter.PageSize);
             }
+
+            return parameters;
         }
 
-        private static AdminActionLogListItem ReadListItem(SqlDataReader reader)
+        // 操作類型、目標類型的中文說明不存在資料表，查完後在這裡補上。
+        private static List<AdminActionLogListItem> FillDisplayText(List<AdminActionLogListItem> logs)
         {
-            var actionType = reader.GetInt32(reader.GetOrdinal("ActionType"));
-            var targetType = reader.GetInt32(reader.GetOrdinal("TargetType"));
-
-            return new AdminActionLogListItem
+            foreach (var log in logs)
             {
-                Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                AdminUserId = reader.GetInt32(reader.GetOrdinal("AdminUserId")),
-                AdminUserName = reader.GetString(reader.GetOrdinal("AdminUserName")),
-                ActionType = actionType,
-                ActionTypeText = AdminActionLogDisplayHelper.GetActionTypeText(actionType),
-                TargetType = targetType,
-                TargetTypeText = AdminActionLogDisplayHelper.GetTargetTypeText(targetType),
-                TargetId = reader.GetInt32(reader.GetOrdinal("TargetId")),
-                Reason = reader.IsDBNull(reader.GetOrdinal("Reason"))
-                    ? null
-                    : reader.GetString(reader.GetOrdinal("Reason")),
-                CreatedAt = reader.GetDateTime(reader.GetOrdinal("CreatedAt"))
-            };
+                log.ActionTypeText = AdminActionLogDisplayHelper.GetActionTypeText(log.ActionType);
+                log.TargetTypeText = AdminActionLogDisplayHelper.GetTargetTypeText(log.TargetType);
+            }
+
+            return logs;
         }
 
         private sealed class AdminActionLogFilterInternal
@@ -290,7 +269,6 @@ namespace sql.Repositories
             public DateTime? EndDate { get; set; }
             public int Page { get; set; }
             public int PageSize { get; set; }
-            public int TotalCount { get; set; }
         }
     }
 }
