@@ -6,7 +6,7 @@
 - 截圖展示已改用正式版本
 - Swagger 展示已納入作品集說明
 
-這是一個以 **ASP.NET Core MVC (.NET 8)** 開發的設備預約與排隊系統作品集專案。
+這是一個以 **ASP.NET Core MVC (.NET 10)** 開發的設備預約與排隊系統作品集專案。
 
 本專案從既有系統需求出發，重新整理為可展示的完整作品集，重點放在：
 
@@ -46,7 +46,7 @@
 
 ## 技術棧
 
-- ASP.NET Core MVC (.NET 8)
+- ASP.NET Core MVC (.NET 10)
 - C#
 - SQL Server LocalDB / SQL Database
 - Repository / Service / Controller 分層

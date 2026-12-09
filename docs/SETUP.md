@@ -7,7 +7,7 @@
 ## 1. 環境需求
 
 - Windows
-- .NET 8 SDK
+- .NET 10 SDK
 - SQL Server LocalDB
 - Visual Studio 2022 或 .NET CLI
 - 若要測忘記密碼真實寄信：
