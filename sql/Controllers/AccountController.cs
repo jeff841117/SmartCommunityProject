@@ -64,6 +64,7 @@ namespace sql.Controllers
             return RedirectToAction("Reservation", "Equipment");            //一般使用者登入成功後，導向設備預約頁面
         }
 
+        [HttpPost]                                                          //只接受 POST（含防偽 token），避免其他網站用一個連結就把使用者登出
         public async Task<IActionResult> Logout()                           //處理使用者登出，清除目前登入狀態後回到登入頁
         {
             await AppAuthentication.SignOutAsync(HttpContext);              //刪除認證 Cookie，讓目前使用者登出

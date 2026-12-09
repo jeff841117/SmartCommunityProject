@@ -128,6 +128,7 @@ if (!builder.Environment.IsDevelopment())                           //判斷目�
 
 // 登入狀態改用 Cookie 認證（取代原本的 Session），權限用 [Authorize] Policy 宣告（見 Services/AppAuthentication.cs）。
 builder.Services.AddAppAuthentication(builder.Configuration, builder.Environment);
+builder.Services.AddAppCsrfProtection(builder.Configuration, builder.Environment);   // CSRF 防護（見 Services/CsrfProtection.cs）
 
 var app = builder.Build();                                          // 根據前面註冊的服務與設定建立 WebApplication 實例
 
@@ -165,6 +166,8 @@ app.UseSwaggerUI(options =>
 {
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "Smart Community Reservation API v1");  //啟用 Swagger 網頁介面
     options.RoutePrefix = "swagger";  //文件網址會對應到 /swagger
+    // CSRF 防護要求 /api 的 POST 帶 X-Requested-With 標頭；讓 Swagger 頁面送出的請求自動加上，展示時不用手動填。
+    options.UseRequestInterceptor("(request) => { request.headers['X-Requested-With'] = 'XMLHttpRequest'; return request; }");
 });
 
 app.MapControllers();       //讓標記式路由的 API Controller 生效

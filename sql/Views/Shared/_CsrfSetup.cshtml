@@ -1,0 +1,5 @@
+@* 讓這個頁面的 jQuery AJAX 自動帶上防偽 token（CSRF 防護，見 Services/CsrfProtection.cs）。
+   放在載入 jQuery 之後、頁面自己的 js 之前。 *@
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+<meta name="csrf-token" content="@Antiforgery.GetAndStoreTokens(Context).RequestToken" />
+<script src="~/js/csrf.js" asp-append-version="true"></script>

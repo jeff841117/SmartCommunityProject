@@ -13,7 +13,7 @@
 
 <div class="container">
     <div class="form-container">
-        <form method="post" action="/Home/addAccount">
+        <form method="post" asp-antiforgery="true" action="/Home/addAccount">
             @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
             {
                 <div class="alert alert-danger" role="alert">

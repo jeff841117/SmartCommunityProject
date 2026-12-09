@@ -64,7 +64,7 @@ namespace sql.Tests
         {
             var client = NewClient();
             var cookie = CookieValue(await Login(client, "auth_test_user"));
-            Assert.Equal(HttpStatusCode.OK, (await SendWithCookie(cookie, "/api/account/current-user")).StatusCode);
+            Assert.True(await IsLoggedIn(await SendWithCookie(cookie, "/api/account/current-user")));
 
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/account/logout", null)).StatusCode);
 
@@ -80,11 +80,11 @@ namespace sql.Tests
 
             var manager = NewClient();
             await Login(manager, "auth_test_manager");
-            var toggle = await manager.PostAsync("/Home/ToggleAccountStatus", new FormUrlEncodedContent(new Dictionary<string, string>
+            var toggle = await PostWithPageToken(manager, "/Home/Index", "/Home/ToggleAccountStatus", new Dictionary<string, string>
             {
                 ["id"] = GetUserId("auth_test_user").ToString(),
                 ["isActive"] = "false"
-            }));
+            });
             Assert.True((await ReadJson(toggle)).GetProperty("success").GetBoolean());
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await SendWithCookie(memberCookie, "/api/reservations/me")).StatusCode);
@@ -109,6 +109,88 @@ namespace sql.Tests
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/action-logs")).StatusCode);
         }
 
+        // ===== CSRF 防護 =====
+
+        [Fact]
+        public async Task API的POST缺少X_Requested_With標頭_被拒絕()
+        {
+            var client = NewClient(withApiHeader: false);
+            var response = await client.PostAsJsonAsync("/api/account/login", new { userName = "auth_test_user", password = Password });
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.False(response.Headers.Contains("Set-Cookie") && response.Headers.GetValues("Set-Cookie").Any(h => h.StartsWith(".SmartCommunity.Auth=")));
+        }
+
+        // 模擬其他網站偷偷送出的請求：帶著管理者的登入 Cookie，但沒有防偽 token。
+        [Fact]
+        public async Task 頁面的POST缺少防偽token_被拒絕且資料不變()
+        {
+            var manager = NewClient();
+            await Login(manager, "auth_test_manager");
+            var targetId = GetUserId("auth_test_user");
+
+            var forged = await manager.PostAsync("/Home/ToggleAccountStatus", new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["id"] = targetId.ToString(),
+                ["isActive"] = "false"
+            }));
+
+            Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+            Assert.Equal("頁面已過期或驗證失敗，請重新整理頁面後再試一次。", (await ReadJson(forged)).GetProperty("message").GetString());
+            Assert.True(IsActive(targetId));
+        }
+
+        [Fact]
+        public async Task 登出只接受POST_其他網站不能用連結把人登出()
+        {
+            var client = NewClient();
+            await Login(client, "auth_test_user");
+
+            var getLogout = await client.GetAsync("/Account/Logout");
+            Assert.NotEqual(HttpStatusCode.Redirect, getLogout.StatusCode);
+            Assert.True(await IsLoggedIn(await client.GetAsync("/api/account/current-user")));
+        }
+
+        // 寫了 action="/..." 的表單，Tag Helper 預設不會自動加防偽欄位（曾因此讓登出、刪除設備全部失敗），
+        // 所以逐頁檢查：每個 POST 表單都要帶 __RequestVerificationToken。
+        [Fact]
+        public async Task 所有頁面的POST表單都帶防偽token()
+        {
+            var anonymous = NewClient();
+            var manager = NewClient();
+            await Login(manager, "auth_test_manager");
+
+            var pages = new List<(HttpClient Client, string Path)>
+            {
+                (anonymous, "/Account/Login"),
+                (anonymous, "/Account/ForgotPassword"),
+                (manager, "/Equipment/Index"),
+                (manager, "/Equipment/addEquipment"),
+                (manager, "/Equipment/Reservation"),
+                (manager, "/Equipment/MyReservations"),
+                (manager, "/Equipment/ReservationDashboard"),
+                (manager, "/Home/Index"),
+                (manager, "/Home/addAccount"),
+                (manager, "/Home/AdminActionLogs")
+            };
+
+            var checkedForms = 0;
+            foreach (var (client, path) in pages)
+            {
+                var response = await client.GetAsync(path);
+                Assert.True(response.StatusCode == HttpStatusCode.OK, $"{path} 回 {(int)response.StatusCode}");
+                var html = await response.Content.ReadAsStringAsync();
+                foreach (System.Text.RegularExpressions.Match form in System.Text.RegularExpressions.Regex.Matches(
+                    html, "<form[^>]*method=\"post\"[^>]*>.*?</form>",
+                    System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    checkedForms++;
+                    Assert.True(form.Value.Contains("__RequestVerificationToken"), $"{path} 有 POST 表單沒有防偽欄位：{form.Value[..Math.Min(120, form.Value.Length)]}");
+                }
+            }
+
+            Assert.True(checkedForms >= 10, $"只找到 {checkedForms} 個 POST 表單，頁面可能沒有正確載入");
+        }
+
         [Fact]
         public async Task 一般頁面未登入_導向登入頁()
         {
@@ -122,11 +204,27 @@ namespace sql.Tests
             Assert.Contains("name=\"Password\"", await loginPage.Content.ReadAsStringAsync());
         }
 
+        // 模擬頁面上的 AJAX：先打開頁面取得 <meta name="csrf-token">，再帶在標頭裡送出。
+        private static async Task<HttpResponseMessage> PostWithPageToken(HttpClient client, string pagePath, string postPath, Dictionary<string, string> form)
+        {
+            var html = await client.GetStringAsync(pagePath);
+            var match = System.Text.RegularExpressions.Regex.Match(html, "<meta name=\"csrf-token\" content=\"([^\"]+)\"");
+            Assert.True(match.Success, "頁面上找不到 csrf-token");
+
+            var request = new HttpRequestMessage(HttpMethod.Post, postPath) { Content = new FormUrlEncodedContent(form) };
+            request.Headers.Add("RequestVerificationToken", System.Net.WebUtility.HtmlDecode(match.Groups[1].Value));
+            return await client.SendAsync(request);
+        }
+
         // 每個 client 帶不同的來源 IP（CF-Connecting-IP），避免所有測試共用同一個登入限流額度（每分鐘 10 次）。
-        private HttpClient NewClient()
+        private HttpClient NewClient(bool withApiHeader = true)
         {
             var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
             client.DefaultRequestHeaders.Add("CF-Connecting-IP", "10.0.0." + Interlocked.Increment(ref _clientCounter));
+            if (withApiHeader)
+            {
+                client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");   // /api 的 CSRF 防護標頭
+            }
             return client;
         }
 
@@ -138,6 +236,15 @@ namespace sql.Tests
             var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
             client.DefaultRequestHeaders.Add("Cookie", cookie);
             return await client.GetAsync(path);
+        }
+
+        private static bool IsActive(int userId)
+        {
+            using var connection = new SqlConnection(TestDatabase.ConnectionString);
+            connection.Open();
+            using var command = new SqlCommand("SELECT isActive FROM member WHERE id = @Id", connection);
+            command.Parameters.AddWithValue("@Id", userId);
+            return (bool)command.ExecuteScalar()!;
         }
 
         private static int GetUserId(string userName)
@@ -160,6 +267,13 @@ namespace sql.Tests
         private static string CookieValue(string setCookieHeader)
         {
             return setCookieHeader.Split(';')[0];
+        }
+
+        // current-user 不管有沒有登入都回 200，要看內容的 isLoggedIn 才知道是否仍在登入狀態。
+        private static async Task<bool> IsLoggedIn(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await ReadJson(response)).GetProperty("isLoggedIn").GetBoolean();
         }
 
         private static async Task<JsonElement> ReadJson(HttpResponseMessage response)

@@ -93,7 +93,7 @@
                 </div>
                 <div class="portal-user-panel">
                     <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
-                    <a href="/Account/Logout" class="portal-btn portal-btn-neutral">登出</a>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
                 </div>
             </div>
 
@@ -164,7 +164,7 @@
                                                 <button class="btn btn-sm btn-outline-primary edit-btn">編輯</button>
                                                 <button class="btn btn-sm btn-outline-success save-btn" style="display:none;">儲存</button>
                                                 <button class="btn btn-sm btn-outline-secondary cancel-btn" style="display:none;">取消</button>
-                                                <form method="post" action="/Equipment/deleteEquipment" style="display:inline;">
+                                                <form method="post" asp-antiforgery="true" action="/Equipment/deleteEquipment" style="display:inline;">
                                                     <input type="hidden" name="id" value="@equipment.Id" />
                                                     <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('確定要刪除設備「@equipment.equipmentName」嗎？')">刪除</button>
                                                 </form>
@@ -181,6 +181,7 @@
     </div>
 
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <partial name="_CsrfSetup" />
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/indexEquipment.js" asp-append-version="true"></script>
 </body>
