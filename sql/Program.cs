@@ -134,6 +134,15 @@ builder.Services.AddSession(options =>                              //註冊 Ses
 
 var app = builder.Build();                                          // 根據前面註冊的服務與設定建立 WebApplication 實例
 
+// 啟動時先把資料庫結構更新到最新版（見 Database/DatabaseMigrator.cs）。
+// 已執行過的腳本不會重跑；結構更新失敗會直接中止啟動，避免帶著錯誤的資料庫結構對外服務。
+// 若之後改成由部署流程另外執行 migration，可在設定檔把 Database:RunMigrationsOnStartup 設成 false。
+if (app.Configuration.GetValue("Database:RunMigrationsOnStartup", true))
+{
+    var migrationLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseMigration");
+    sql.Database.DatabaseMigrator.Migrate(new DBmanager(app.Configuration).ConnectionString, migrationLogger);
+}
+
 // 設定請求處理管線。 非開發環境啟用統一錯誤頁與 HSTS，避免暴露詳細錯誤並強制使用 HTTPS
 if (!app.Environment.IsDevelopment())                               //判斷目前不是開發環境
 {

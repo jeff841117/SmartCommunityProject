@@ -31,6 +31,9 @@ namespace sql.Models
                 : connectionString;
         }
 
+        // 實際使用的連線字串（啟動時跑資料庫 migration 需要）。
+        public string ConnectionString => connStr;
+
         // 提供 Repository 共用的 SQL 連線工廠。
         // 目前專案的資料存取都應該優先走 Repository，再由 Repository 透過這裡開連線。
         public SqlConnection CreateConnection()

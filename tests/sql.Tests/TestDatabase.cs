@@ -8,29 +8,42 @@ namespace sql.Tests
     // 整合測試共用的資料庫工具。
     //
     // 重要：這些測試會「清空預約與排隊資料表」，所以只能連到專用的測試資料庫。
-    // - 預設連到 LocalDB 的 sql_db_phase1_tests（用 tests/setup-test-database.ps1 建立，見 docs/TESTING.md）
+    // - 預設連到 LocalDB 的 sql_db_migration_tests：第一次使用時自動建立資料庫，並用網站同一套 migration 腳本建出結構
+    //   （不再需要從正式資料庫備份還原；CI 也是用同樣方式從空資料庫開始）
     // - 可用環境變數 SQL_TEST_CONNECTION 改連其他測試庫
     // - 資料庫名稱不是以 _tests 結尾就直接拒絕執行，避免誤刪正式資料（正式資料庫叫 sql_db_test）
     public static class TestDatabase
     {
         public const string DefaultConnectionString =
-            "Data Source=(localdb)\\MSSQLLocalDB;Initial Catalog=sql_db_phase1_tests;Integrated Security=True;Connect Timeout=30;Encrypt=False;TrustServerCertificate=True;Max Pool Size=200;";
+            "Data Source=(localdb)\\MSSQLLocalDB;Initial Catalog=sql_db_migration_tests;Integrated Security=True;Connect Timeout=30;Encrypt=False;TrustServerCertificate=True;Max Pool Size=200;";
 
-        public static string ConnectionString
+        // 整個測試執行只做一次：建立資料庫（若不存在）並執行 migration。
+        private static readonly Lazy<string> PreparedConnectionString = new(() =>
         {
-            get
+            var connectionString = ResolveConnectionString();
+            sql.Database.DatabaseMigrator.EnsureDatabaseExists(connectionString);
+            sql.Database.DatabaseMigrator.Migrate(connectionString);
+            return connectionString;
+        });
+
+        public static string ConnectionString => PreparedConnectionString.Value;
+
+        private static string ResolveConnectionString()
+        {
+            var fromEnvironment = Environment.GetEnvironmentVariable("SQL_TEST_CONNECTION");
+            var connectionString = string.IsNullOrWhiteSpace(fromEnvironment) ? DefaultConnectionString : fromEnvironment;
+            EnsureTestDatabaseName(connectionString);
+            return connectionString;
+        }
+
+        // 資料庫名稱必須以 _tests 結尾，否則拒絕執行，避免測試清空真實資料。
+        public static void EnsureTestDatabaseName(string connectionString)
+        {
+            var databaseName = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+            if (!databaseName.EndsWith("_tests", StringComparison.OrdinalIgnoreCase))
             {
-                var fromEnvironment = Environment.GetEnvironmentVariable("SQL_TEST_CONNECTION");
-                var connectionString = string.IsNullOrWhiteSpace(fromEnvironment) ? DefaultConnectionString : fromEnvironment;
-
-                var databaseName = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
-                if (!databaseName.EndsWith("_tests", StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException(
-                        $"測試只能連到名稱以 _tests 結尾的資料庫，目前是「{databaseName}」。為了保護真實資料，已停止執行。");
-                }
-
-                return connectionString;
+                throw new InvalidOperationException(
+                    $"測試只能連到名稱以 _tests 結尾的資料庫，目前是「{databaseName}」。為了保護真實資料，已停止執行。");
             }
         }
 
