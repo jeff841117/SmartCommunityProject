@@ -43,6 +43,16 @@ dotnet test tests/sql.Tests
 | 查詢帳號多次 | 不會對 member 表執行 ALTER TABLE |
 | 從空資料庫執行 migration | 建出全部資料表；重複執行不會出錯、不會重跑 |
 
+### 持續整合（GitHub Actions）
+
+每次推送或發 PR 到 `reserve`、`reserve-refactor`，`.github/workflows/ci.yml` 會自動：
+
+1. 啟動官方 SQL Server 2022 容器（定序與正式資料庫相同）
+2. 建置整個方案
+3. 執行上面全部整合測試（資料庫由 migration 從空資料庫建立）
+
+結果顯示在 README 最上方的 CI 徽章，詳細紀錄在 GitHub 的 Actions 頁面。
+
 網站本身也可以改連測試資料庫做手動驗證（不動到真實資料；啟動時會自動執行 migration）：
 
 ```powershell

@@ -1,5 +1,7 @@
 ﻿# Smart Community Reservation System
 
+[![CI](https://github.com/jeff841117/SmartCommunityProject/actions/workflows/ci.yml/badge.svg?branch=reserve-refactor)](https://github.com/jeff841117/SmartCommunityProject/actions/workflows/ci.yml)
+
 ## 文件同步狀態補充（2026-05）
 
 - 目前 README、架構圖、Setup、Deployment、Testing、Secrets、Screenshots 文件已補齊
