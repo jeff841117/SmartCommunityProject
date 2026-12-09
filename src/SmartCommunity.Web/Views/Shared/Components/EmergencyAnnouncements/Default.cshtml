@@ -1,0 +1,16 @@
+@model IReadOnlyList<ResidentAnnouncement>
+@* 緊急公告醒目提示：標題 + 內容第一行，點「查看」到社區公告頁看全文。 *@
+<section class="announcement-emergency mb-4" role="alert" aria-label="緊急公告">
+    @foreach (var item in Model)
+    {
+        var firstLine = item.Content.Split('\n')[0];
+        <div class="announcement-emergency-item">
+            <span class="announcement-emergency-badge">緊急</span>
+            <div class="announcement-emergency-text">
+                <strong>@item.Title</strong>
+                <span>@firstLine</span>
+            </div>
+            <a class="announcement-emergency-link" href="/Announcements/Index#announcement-@item.Id">查看</a>
+        </div>
+    }
+</section>

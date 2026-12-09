@@ -104,6 +104,18 @@
 - 指定 A 棟的公告，B 棟住戶在頁面和 API 都看不到。
 - 未綁定戶別的帳號只看得到「全體」公告。
 
+### 實作時採用的做法（2026-12-10）
+
+- 新專案 `src/Modules/SmartCommunity.Announcements`，資料表 `0007_AddAnnouncements.sql`（`Announcements`、`AnnouncementTargets`；對象表沒有資料列代表全體）。
+- 「目前登入者是哪一棟」每次用 `IHouseholdDirectory.GetHouseholdOfUser` 查，管理員調整戶別後立刻生效。管理員多半沒有綁定戶別，所以在前台只看得到全體公告；看全部公告請用公告管理頁。
+- 發送對象只能從「目前有啟用中戶別的棟別」選，避免打錯字發出沒有人收得到的公告。修改公告時只檢查新加入的棟別，原本就指定的棟別即使暫時沒有啟用中的戶別也能保留。
+- 已知限制：在住戶管理把某戶的棟別改名（例如 A 改成 A1）時，原本指定給 A 棟的公告不會跟著改，需要手動編輯公告的發送對象。
+- API 收到帶時區的時間（結尾 Z 或 +08:00）會換算成台灣時間；網頁表單送的是沒有時區的台灣時間。
+- 狀態不存資料庫，由時間算出：排程中、上架中、已下架（手動下架或過了下架時間）。手動下架後不能再修改。
+- 沒填上架時間代表立即上架；上架、下架時間都取到分鐘。
+- 緊急公告醒目提示：住戶登入後的首頁（預約設備頁）與社區公告頁最上方，最多 3 則（`EmergencyAnnouncementsViewComponent`）。
+- API：住戶用 `api/announcements`，管理用 `api/admin/announcements`；操作紀錄編號 200 新增公告、201 修改公告、202 下架公告。
+
 ## 5. 模組三：快遞（Parcels）
 
 ### 範圍
@@ -164,6 +176,6 @@
 ## 9. 進度
 
 - [x] 模組一：住戶／房號（`0006_AddHouseholds.sql`、`Identity/Households`、`/Households/Index`、`/Households/Mine`、`/api/households`）
-- [ ] 模組二：公告
+- [x] 模組二：公告（`0007_AddAnnouncements.sql`、`SmartCommunity.Announcements`、`/Announcements/Index`、`/Announcements/Manage`、`/api/announcements`、`/api/admin/announcements`）
 - [ ] 模組三：快遞
 - [ ] 模組四：帳單

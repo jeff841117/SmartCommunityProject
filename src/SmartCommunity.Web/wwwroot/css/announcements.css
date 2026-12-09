@@ -1,0 +1,143 @@
+/* 社區公告頁、公告管理頁、緊急公告醒目提示的樣式；版型與元件沿用 portal-shell.css。 */
+
+/* ── 公告卡片（社區公告頁、管理頁的預覽共用） ── */
+.announcement-list {
+    display: grid;
+    /* 欄寬可以縮到比內容窄：否則不折行的長文字會把整欄撐寬，手機上整頁左右溢出。 */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.announcement-card {
+    background: #fff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 20px;
+    padding: 1.25rem 1.4rem;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.announcement-card.is-emergency {
+    border-color: #fca5a5;
+    border-left: 6px solid #dc2626;
+}
+
+.announcement-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.announcement-meta-text {
+    color: #64748b;
+    font-size: 0.9rem;
+}
+
+.announcement-card-title {
+    font-size: 1.2rem;
+    font-weight: 700;
+    margin: 0 0 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+/* 內容是純文字：保留管理員輸入的換行，長網址或長字串自動折行，不會撐破版面。 */
+.announcement-card-content {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    color: #1f2937;
+    line-height: 1.7;
+}
+
+/* ── 分類與置頂標籤 ── */
+.announcement-category,
+.announcement-pin {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 0.15rem 0.65rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.announcement-category { background: #e2e8f0; color: #334155; }
+.announcement-category-2 { background: #fef3c7; color: #92400e; }   /* 維修 */
+.announcement-category-3 { background: #dcfce7; color: #166534; }   /* 活動 */
+.announcement-category-4 { background: #fee2e2; color: #b91c1c; }   /* 緊急 */
+
+.announcement-pin {
+    background: #dbeafe;
+    color: #1d4ed8;
+    margin-right: 0.35rem;
+}
+
+/* ── 緊急公告醒目提示（首頁、社區公告頁最上方） ── */
+.announcement-emergency {
+    display: grid;
+    /* 欄寬可以縮到比內容窄：否則不折行的長文字會把整欄撐寬，手機上整頁左右溢出。 */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+}
+
+.announcement-emergency-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+    border-radius: 16px;
+    padding: 0.85rem 1rem;
+}
+
+.announcement-emergency-badge {
+    flex: 0 0 auto;
+    background: #dc2626;
+    color: #fff;
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    font-weight: 700;
+    font-size: 0.85rem;
+}
+
+.announcement-emergency-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    color: #7f1d1d;
+}
+
+/* 內容只顯示第一行，太長時以「…」截斷。 */
+.announcement-emergency-text span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.announcement-emergency-link {
+    flex: 0 0 auto;
+    color: #b91c1c;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+/* ── 公告管理頁 ── */
+.announcement-table td {
+    white-space: nowrap;
+}
+
+/* 標題欄允許折行，但限制寬度，避免很長的標題把表格撐得很寬。 */
+.announcement-table td.announcement-title-cell {
+    white-space: normal;
+    min-width: 12rem;
+    max-width: 22rem;
+    overflow-wrap: anywhere;
+}
+
+.announcement-building-options {
+    margin-top: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    background: #f8fafc;
+    border-radius: 12px;
+}
