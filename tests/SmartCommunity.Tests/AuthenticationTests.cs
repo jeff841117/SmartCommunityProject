@@ -236,7 +236,9 @@ namespace SmartCommunity.Tests
                 (manager, "/Home/addAccount"),
                 (manager, "/Home/AdminActionLogs"),
                 (manager, "/Households/Index"),
-                (manager, "/Households/Mine")
+                (manager, "/Households/Mine"),
+                (manager, "/Announcements/Index"),
+                (manager, "/Announcements/Manage")
             };
 
             var checkedForms = 0;

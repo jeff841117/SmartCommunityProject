@@ -108,7 +108,8 @@ builder.Services.AddRateLimiter(options =>
 // 要新增模組時：在模組專案寫一個 AddXxxModule 擴充方法，然後在這裡多呼叫一行。
 builder.Services.AddSharedKernel();                                 // 台灣時鐘、資料庫連線、稽核紀錄
 builder.Services.AddReservationsModule();                           // 設備、預約、排隊、背景到期檢查
-builder.Services.AddIdentityModule(builder.Configuration);          // 帳號、登入驗證、忘記密碼（含背景寄信）
+builder.Services.AddIdentityModule(builder.Configuration);          // 帳號、登入驗證、忘記密碼（含背景寄信）、住戶／房號
+builder.Services.AddAnnouncementsModule();                          // 社區公告（依住戶棟別篩選，透過 IHouseholdDirectory）
 
 // 網站自己的服務：目前登入者（從認證 Cookie 讀出，依賴 HttpContext，所以留在網站）。
 builder.Services.AddScoped<CurrentUserService>();

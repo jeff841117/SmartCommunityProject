@@ -280,6 +280,49 @@ namespace SmartCommunity.Tests
         }
 
         [Fact]
+        public async Task 指定戶長進行中_被指定的成員一直鎖住到交易結束_移出要排隊()
+        {
+            // 「先指定、再移出」和「指定到一半被移出」最後的資料一樣，用結果分不出來，所以改測鎖有沒有持有到交易結束：
+            // 1. 另一條連線先鎖住原戶長那一列，讓 SetHead 確認完「是成員」之後，卡在「取消原戶長」那一步；
+            // 2. 這時用第三條連線移出被指定的成員，若 SetHead 有鎖住他，移出必須等鎖逾時（錯誤 1222）；
+            //    舊寫法讀完就放鎖，移出會立刻成功，這個測試就會失敗。
+            var setup = CreateService();
+            var household = setup.CreateHousehold(new HouseholdInput { Building = "A", Floor = "5", Unit = "2" }, _admin);
+            setup.AddMember(household.Id, new AddHouseholdMemberInput { UserName = Prefix + "a" }, _admin);
+            setup.AddMember(household.Id, new AddHouseholdMemberInput { UserName = Prefix + "b" }, _admin);
+            var headId = Scalar($"SELECT id FROM member WHERE userName = N'{Prefix}a'");
+            var targetId = Scalar($"SELECT id FROM member WHERE userName = N'{Prefix}b'");
+            setup.SetHead(household.Id, new SetHouseholdHeadInput { UserId = headId }, _admin);
+
+            using var blocker = new SqlConnection(TestDatabase.ConnectionString);
+            blocker.Open();
+            using var blockerTransaction = blocker.BeginTransaction();
+            using (var hold = new SqlCommand($"UPDATE member SET phone = phone WHERE id = {headId};", blocker, blockerTransaction))
+            {
+                hold.ExecuteNonQuery();
+            }
+
+            // 直接呼叫 Repository：服務層在進交易前會先讀成員名單，會在那裡就被原戶長那一列擋住，測不到交易裡的鎖。
+            var repository = new HouseholdRepository(new DBmanager(TestDatabase.ConnectionString));
+            var setHead = Task.Run(() => repository.SetHead(household.Id, targetId));
+            await Task.Delay(500);
+            Assert.False(setHead.IsCompleted, "SetHead 應該卡在等待原戶長那一列的鎖");
+
+            using (var remover = new SqlConnection(TestDatabase.ConnectionString))
+            {
+                remover.Open();
+                using var remove = new SqlCommand($"SET LOCK_TIMEOUT 500; UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE id = {targetId};", remover);
+                var error = Assert.Throws<SqlException>(() => remove.ExecuteNonQuery());
+                Assert.Equal(1222, error.Number);   // 等鎖逾時：SetHead 一直鎖著被指定的成員
+            }
+
+            blockerTransaction.Rollback();
+            Assert.True(await setHead);
+            Assert.Equal(1, Scalar($"SELECT COUNT(*) FROM member WHERE id = {targetId} AND IsHouseholdHead = 1 AND HouseholdId = {household.Id}"));
+            Assert.Equal(0, Scalar($"SELECT COUNT(*) FROM member WHERE id = {headId} AND IsHouseholdHead = 1"));
+        }
+
+        [Fact]
         public void 戶別查詢介面_給其他模組使用_停用的戶不列入()
         {
             var service = CreateService();

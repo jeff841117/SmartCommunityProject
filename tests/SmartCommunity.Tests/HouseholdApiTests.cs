@@ -161,7 +161,8 @@ namespace SmartCommunity.Tests
 
             string[]? expected = null;
             foreach (var path in new[] { "/Home/Index", "/Households/Index", "/Equipment/Index", "/Equipment/ReservationDashboard",
-                                         "/Home/AdminActionLogs", "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine" })
+                                         "/Announcements/Manage", "/Home/AdminActionLogs", "/Announcements/Index",
+                                         "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine" })
             {
                 var html = System.Net.WebUtility.HtmlDecode(await manager.GetStringAsync(path));
                 var links = System.Text.RegularExpressions.Regex.Matches(html, "class=\"portal-nav-link[^\"]*\" href=\"([^\"]+)\"")
@@ -173,8 +174,8 @@ namespace SmartCommunity.Tests
 
             Assert.Equal(new[]
             {
-                "/Home/Index", "/Households/Index", "/Equipment/Index", "/Equipment/ReservationDashboard", "/Home/AdminActionLogs",
-                "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine"
+                "/Home/Index", "/Households/Index", "/Equipment/Index", "/Equipment/ReservationDashboard", "/Announcements/Manage",
+                "/Home/AdminActionLogs", "/Announcements/Index", "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine"
             }, expected);
         }
 

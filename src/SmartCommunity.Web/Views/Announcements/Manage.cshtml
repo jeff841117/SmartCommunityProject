@@ -1,0 +1,271 @@
+@model SmartCommunity.Web.Models.AnnouncementManagementPageViewModel
+@{
+    ViewData["Title"] = "公告管理";
+    Layout = "";
+    var items = Model.QueryResult.Items;
+}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@ViewData["Title"]</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="~/css/portal-shell.css" rel="stylesheet" asp-append-version="true">
+    <link href="~/css/announcements.css" rel="stylesheet" asp-append-version="true">
+</head>
+<body class="portal-body">
+    @* 新增 / 編輯公告：同一個視窗，有 announcementId 就是編輯。 *@
+    <div class="modal fade portal-modal" id="announcementModal" tabindex="-1" aria-labelledby="announcementModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="announcementModalTitle">新增公告</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <form id="announcementForm" novalidate>
+                    <div class="modal-body">
+                        <div id="announcementFormError" class="alert alert-danger d-none" role="alert"></div>
+                        <input type="hidden" id="announcementId" />
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <label class="form-label" for="announcementTitle">標題</label>
+                                <input id="announcementTitle" class="form-control" maxlength="@AnnouncementService.TitleMaxLength" autocomplete="off" placeholder="例如：B 棟電梯保養" />
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label" for="announcementContent">內容</label>
+                                <textarea id="announcementContent" class="form-control" rows="6" maxlength="@AnnouncementService.ContentMaxLength" placeholder="純文字，換行會照原樣顯示。"></textarea>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="announcementCategory">分類</label>
+                                <select id="announcementCategory" class="form-select">
+                                    @foreach (var category in AnnouncementCategories.Names)
+                                    {
+                                        <option value="@category.Key">@category.Value</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <div class="form-check mb-2">
+                                    <input id="announcementPinned" class="form-check-input" type="checkbox" />
+                                    <label class="form-check-label" for="announcementPinned">置頂（排在社區公告最前面）</label>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="announcementPublishAt">上架時間</label>
+                                <input id="announcementPublishAt" class="form-control" type="datetime-local" />
+                                <div class="portal-form-note">留白代表現在立即上架。</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="announcementExpireAt">下架時間</label>
+                                <input id="announcementExpireAt" class="form-control" type="datetime-local" />
+                                <div class="portal-form-note">留白代表長期公告。</div>
+                            </div>
+                            <div class="col-12">
+                                <span class="form-label d-block">發送對象</span>
+                                <div class="announcement-target-list" id="announcementTargets">
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input" type="radio" name="audience" id="audienceAll" value="all" checked />
+                                        <label class="form-check-label" for="audienceAll">全體住戶</label>
+                                    </div>
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input" type="radio" name="audience" id="audienceBuildings" value="buildings" @(Model.TargetBuildings.Count == 0 ? "disabled" : "") />
+                                        <label class="form-check-label" for="audienceBuildings">指定棟別</label>
+                                    </div>
+                                    <div id="buildingOptions" class="announcement-building-options d-none">
+                                        @foreach (var building in Model.TargetBuildings)
+                                        {
+                                            <div class="form-check form-check-inline">
+                                                <input class="form-check-input building-option" type="checkbox" id="building-@building" value="@building" />
+                                                <label class="form-check-label" for="building-@building">@building 棟</label>
+                                            </div>
+                                        }
+                                    </div>
+                                    @if (Model.TargetBuildings.Count == 0)
+                                    {
+                                        <div class="portal-form-note">目前還沒有啟用中的戶別，只能發給全體住戶。請先到「住戶管理」建立戶別。</div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="portal-btn portal-btn-neutral" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="portal-btn portal-btn-primary" id="announcementSubmit">儲存</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    @* 預覽：用和社區公告頁相同的樣式顯示，確認住戶看到的樣子。 *@
+    <div class="modal fade portal-modal" id="previewModal" tabindex="-1" aria-labelledby="previewModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="previewModalTitle">預覽：住戶看到的樣子</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <div class="modal-body">
+                    <article class="announcement-card" id="previewCard">
+                        <div class="announcement-card-meta">
+                            <span class="announcement-category" id="previewCategory"></span>
+                            <span class="announcement-pin d-none" id="previewPin">置頂</span>
+                            <span class="announcement-meta-text" id="previewMeta"></span>
+                        </div>
+                        <h3 class="announcement-card-title" id="previewTitle"></h3>
+                        <div class="announcement-card-content" id="previewContent"></div>
+                    </article>
+                    <p class="portal-form-note mt-3 mb-0" id="previewSchedule"></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="portal-btn portal-btn-neutral" data-bs-dismiss="modal">關閉</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="portal-shell">
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("announcements-manage", "公告管理後台", true))" />
+
+        <main class="portal-main">
+            <div class="portal-topbar">
+                <div class="portal-topbar-title">
+                    <h1>公告管理</h1>
+                    <p>發布社區公告，可設定上下架時間、置頂與發送棟別。</p>
+                </div>
+                <div class="portal-user-panel">
+                    <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
+                </div>
+            </div>
+
+            <div class="portal-content">
+                <div id="pageMessage" class="alert d-none" role="alert"></div>
+
+                <section class="portal-panel mb-4">
+                    <div class="portal-section-header">
+                        <div>
+                            <h2 class="portal-section-title">查詢條件</h2>
+                            <p class="portal-section-subtitle">可依狀態與標題 / 內容關鍵字篩選。</p>
+                        </div>
+                        <div class="portal-toolbar">
+                            <button type="button" class="portal-btn portal-btn-primary" id="createAnnouncementButton">新增公告</button>
+                        </div>
+                    </div>
+
+                    <form method="get" class="portal-grid three">
+                        <div>
+                            <label class="form-label" asp-for="Filter.Status">狀態</label>
+                            <select asp-for="Filter.Status" class="form-select">
+                                <option value="">全部</option>
+                                <option value="@AnnouncementStatuses.Scheduled">排程中</option>
+                                <option value="@AnnouncementStatuses.Active">上架中</option>
+                                <option value="@AnnouncementStatuses.Ended">已下架</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" asp-for="Filter.Keyword">標題 / 內容</label>
+                            <input asp-for="Filter.Keyword" class="form-control" placeholder="例如 電梯" />
+                        </div>
+                        <input asp-for="Filter.Page" type="hidden" value="1" />
+                        <div class="d-flex align-items-end gap-2">
+                            <button type="submit" class="portal-btn portal-btn-primary">開始搜尋</button>
+                            <a href="/Announcements/Manage" class="portal-btn portal-btn-outline">清除條件</a>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="portal-panel">
+                    <div class="portal-section-header">
+                        <div>
+                            <h2 class="portal-section-title">公告清單</h2>
+                            <p class="portal-section-subtitle">
+                                共 <strong>@Model.QueryResult.TotalCount</strong> 則，
+                                第 <strong>@Model.QueryResult.Page</strong> / <strong>@Model.QueryResult.TotalPages</strong> 頁。
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="portal-table-panel">
+                        <div class="portal-table-wrap">
+                            <table class="portal-table announcement-table table table-hover table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>標題</th>
+                                        <th>分類</th>
+                                        <th>發送對象</th>
+                                        <th>上架時間</th>
+                                        <th>下架時間</th>
+                                        <th>狀態</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @if (items.Any())
+                                    {
+                                        @foreach (var item in items)
+                                        {
+                                            <tr data-announcement-id="@item.Id" data-title="@item.Title">
+                                                <td class="fw-semibold announcement-title-cell">
+                                                    @if (item.IsPinned)
+                                                    {
+                                                        <span class="announcement-pin">置頂</span>
+                                                    }
+                                                    @item.Title
+                                                </td>
+                                                <td><span class="announcement-category announcement-category-@item.Category">@item.CategoryText</span></td>
+                                                <td>@item.AudienceText</td>
+                                                <td>@item.PublishAt.ToString("yyyy/MM/dd HH:mm")</td>
+                                                <td>@(item.ExpireAt?.ToString("yyyy/MM/dd HH:mm") ?? "長期")</td>
+                                                <td>
+                                                    <span class="portal-badge @(item.Status switch { AnnouncementStatuses.Active => "portal-badge-success", AnnouncementStatuses.Scheduled => "portal-badge-info", _ => "portal-badge-warning" })">@item.StatusText</span>
+                                                </td>
+                                                <td>
+                                                    <div class="d-flex flex-nowrap gap-2">
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm preview-announcement-btn">預覽</button>
+                                                        @if (!item.IsWithdrawn)
+                                                        {
+                                                            <button type="button" class="btn btn-outline-primary btn-sm edit-announcement-btn">編輯</button>
+                                                            <button type="button" class="btn btn-outline-danger btn-sm withdraw-announcement-btn">下架</button>
+                                                        }
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <tr>
+                                            <td colspan="7" class="text-center text-muted py-4">目前沒有符合條件的公告。可以按「新增公告」發布第一則。</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+                        <a class="portal-btn portal-btn-outline @(Model.QueryResult.HasPreviousPage ? "" : "disabled")"
+                           asp-action="Manage"
+                           asp-route-Status="@Model.Filter.Status"
+                           asp-route-Keyword="@Model.Filter.Keyword"
+                           asp-route-Page="@(Model.QueryResult.Page - 1)">上一頁</a>
+
+                        <span class="portal-form-note">目前第 @Model.QueryResult.Page / @Model.QueryResult.TotalPages 頁</span>
+
+                        <a class="portal-btn portal-btn-outline @(Model.QueryResult.HasNextPage ? "" : "disabled")"
+                           asp-action="Manage"
+                           asp-route-Status="@Model.Filter.Status"
+                           asp-route-Keyword="@Model.Filter.Keyword"
+                           asp-route-Page="@(Model.QueryResult.Page + 1)">下一頁</a>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/announcements.js" asp-append-version="true"></script>
+</body>
+</html>
