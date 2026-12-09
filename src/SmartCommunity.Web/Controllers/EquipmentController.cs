@@ -220,8 +220,10 @@ namespace SmartCommunity.Web.Controllers
                 form.ErrorMessage = ex.Message;
                 return View(form);
             }
-            catch
+            catch (Exception ex)
             {
+                // 畫面只顯示簡短訊息，完整錯誤寫進 log 方便追查（和上面 JSON 版本一致）。
+                _logger.LogError(ex, "新增設備（表單）時發生錯誤");
                 form.ErrorMessage = "新增設備失敗";
                 return View(form);
             }

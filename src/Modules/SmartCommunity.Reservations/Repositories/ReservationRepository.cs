@@ -1,5 +1,7 @@
 ﻿using Dapper;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace SmartCommunity.Reservations
 {
@@ -56,13 +58,20 @@ namespace SmartCommunity.Reservations
 
         private readonly TaiwanClock _clock;
 
+        // 錯誤紀錄：以前用 Console.WriteLine，沒有等級也沒有例外的堆疊，正式站很難篩出來。
+        // 改用 ILogger 後，錯誤會以 fail 等級寫進 pm2 的 log，並附上完整例外。
+        // 網站由 DI 自動注入；測試手動 new 時沒給就用 NullLogger（不輸出）。
+        private readonly ILogger<ReservationRepository> _logger;
+
         public ReservationRepository(
             DBmanager dbManager,
             EquipmentStateNotifier equipmentStateNotifier,
             QueueProcessingCoordinator queueProcessingCoordinator,
-            TaiwanClock? clock = null)
+            TaiwanClock? clock = null,
+            ILogger<ReservationRepository>? logger = null)
         {
             _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
+            _logger = logger ?? NullLogger<ReservationRepository>.Instance;
             _dbManager = dbManager;
             _equipmentStateNotifier = equipmentStateNotifier;
             _queueProcessingCoordinator = queueProcessingCoordinator;
@@ -170,7 +179,7 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"建立預約時發生錯誤: {ex.Message}");
+                _logger.LogError(ex, "建立預約時發生錯誤（設備 {EquipmentId}）", equipmentId);
                 return new ReservationResult { Success = false, Message = "系統錯誤，請稍後再試" };
             }
         }
@@ -320,7 +329,7 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"建立未來時段預約時發生錯誤: {ex.Message}");
+                _logger.LogError(ex, "建立未來時段預約時發生錯誤");
                 return new ReservationResult { Success = false, Message = "建立未來預約失敗，請稍後再試" };
             }
         }
@@ -603,7 +612,7 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"管理者調整未來預約時段時發生錯誤: {ex.Message}");
+                _logger.LogError(ex, "管理者調整未來預約時段時發生錯誤");
                 return new ReservationResult
                 {
                     Success = false,
@@ -643,7 +652,7 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"預覽調整未來預約影響時發生錯誤: {ex.Message}");
+                _logger.LogError(ex, "預覽調整未來預約影響時發生錯誤");
                 return new ReservationAdjustmentPreviewResponse
                 {
                     CanReschedule = false,
@@ -692,7 +701,7 @@ namespace SmartCommunity.Reservations
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"更新過期預約時錯誤 (ID: {reservation.Id}): {ex.Message}");
+                        _logger.LogError(ex, "更新過期預約時發生錯誤（預約 {ReservationId}）", reservation.Id);
                     }
                 }
 
@@ -702,7 +711,7 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"AutoCompleteExpiredReservations 整體錯誤: {ex.Message}");
+                _logger.LogError(ex, "檢查過期預約時發生錯誤");
             }
         }
 

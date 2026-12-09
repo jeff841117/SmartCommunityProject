@@ -1,5 +1,7 @@
 ﻿
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace SmartCommunity.Reservations
 {
@@ -13,12 +15,17 @@ namespace SmartCommunity.Reservations
 
         private readonly TaiwanClock _clock;
 
+        // 錯誤紀錄用 ILogger；測試手動 new 時沒給就用 NullLogger。
+        private readonly ILogger<ReservationService> _logger;
+
         public ReservationService(
             ReservationRepository reservationRepository,
             AdminActionLogService adminActionLogService,
-            TaiwanClock? clock = null)
+            TaiwanClock? clock = null,
+            ILogger<ReservationService>? logger = null)
         {
             _clock = clock ?? TaiwanClock.System;   // 台灣時間來源（見 Services/TaiwanClock.cs）
+            _logger = logger ?? NullLogger<ReservationService>.Instance;
             _reservationRepository = reservationRepository;
             _adminActionLogService = adminActionLogService;
         }
@@ -474,8 +481,10 @@ namespace SmartCommunity.Reservations
                 var remaining = availableTime - elapsedMinutes;
                 return Math.Max(0, remaining);
             }
-            catch
+            catch (Exception ex)
             {
+                // 只影響畫面上的剩餘分鐘，顯示 0 即可；但留一筆 Warning，免得資料異常時無從察覺。
+                _logger.LogWarning(ex, "計算剩餘時間失敗（開始時間 {StartTime}，可用分鐘 {AvailableTime}）", startTime, availableTime);
                 return 0;
             }
         }
