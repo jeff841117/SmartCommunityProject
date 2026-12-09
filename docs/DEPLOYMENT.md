@@ -65,3 +65,12 @@ pm2 save
 
 ### 發佈時 DLL 被鎖住
 通常代表舊的 `dotnet` 程序還在執行。可先停止 `pm2` 的 `api` 行程後再重新發佈。
+
+### 想看背景服務每分鐘的檢查紀錄
+
+背景服務每分鐘檢查一次過期預約。這行例行紀錄是 Debug 等級，正式站預設不會寫，避免 pm2 的 log 一直變大。
+要追查時，在 `appsettings.json` 的 `Logging:LogLevel` 加上下面這行，重新啟動 api 即可；查完記得拿掉。
+
+```json
+"SmartCommunity.Reservations.ExpiredReservationCheckerService": "Debug"
+```
