@@ -165,6 +165,7 @@ body.portal-body {
 
 .portal-section-header {
     display: flex;
+    flex-wrap: wrap;            /* 手機寬度放不下時，右側按鈕換到下一行，不會把按鈕擠成直排 */
     justify-content: space-between;
     gap: 1rem;
     align-items: center;
@@ -187,6 +188,11 @@ body.portal-body {
     display: flex;
     gap: 0.75rem;
     flex-wrap: wrap;
+}
+
+/* 標題列上的按鈕文字不折行（例如「新增戶別」不會變成一字一行）。 */
+.portal-toolbar .portal-btn {
+    white-space: nowrap;
 }
 
 .portal-btn {

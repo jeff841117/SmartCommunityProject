@@ -45,10 +45,12 @@
     <Using Include="SmartCommunity.SharedKernel.Api" />
     <Using Include="SmartCommunity.SharedKernel.Audit" />
     <Using Include="SmartCommunity.SharedKernel.Data" />
+    <Using Include="SmartCommunity.SharedKernel.Households" />
     <Using Include="SmartCommunity.SharedKernel.Time" />
     <Using Include="SmartCommunity.SharedKernel.Users" />
     <!-- 各業務模組 -->
     <Using Include="SmartCommunity.Identity" />
+    <Using Include="SmartCommunity.Identity.Households" />
     <Using Include="SmartCommunity.Reservations" />
   </ItemGroup>
 

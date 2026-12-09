@@ -61,25 +61,7 @@
     </div>
 
     <div class="portal-shell">
-        <aside class="portal-sidebar">
-            <div class="portal-brand">
-                <h1>智慧社區系統</h1>
-                <p>帳戶管理後台</p>
-            </div>
-            <nav class="portal-nav">
-                <span class="portal-nav-title">管理功能</span>
-                <a class="portal-nav-link is-active" href="/Home/Index">帳戶管理</a>
-                <a class="portal-nav-link" href="/Equipment/Index">設備管理</a>
-                <a class="portal-nav-link" href="/Equipment/ReservationDashboard">預約與排隊總覽</a>
-                <a class="portal-nav-link" href="/Home/AdminActionLogs">管理者操作紀錄</a>
-
-                <div class="portal-nav-group">
-                    <span class="portal-nav-title">會員功能</span>
-                    <a class="portal-nav-link" href="/Equipment/Reservation">預約設備</a>
-                    <a class="portal-nav-link" href="/Equipment/MyReservations">我的預約</a>
-                </div>
-            </nav>
-        </aside>
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("accounts", "帳戶管理後台", true))" />
 
         <main class="portal-main">
             <div class="portal-topbar">

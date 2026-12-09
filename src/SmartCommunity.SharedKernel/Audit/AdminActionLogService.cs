@@ -77,6 +77,21 @@ namespace SmartCommunity.SharedKernel.Audit
             });
         }
 
+        // 通用寫入：第 4 階段的新模組（住戶、公告、快遞、帳單）用這個方法記錄操作。
+        // 操作類型與目標類型要先在 AdminActionCatalog 登記中文名稱（在模組的 AddXxxModule 裡）。
+        // 和其他寫入方法一樣，寫入失敗只記 log，不會中斷主要流程。
+        public void LogAction(int adminUserId, int actionType, int targetType, int targetId, string? reason)
+        {
+            WriteLog(new AdminActionLogEntry
+            {
+                AdminUserId = adminUserId,
+                ActionType = actionType,
+                TargetType = targetType,
+                TargetId = targetId,
+                Reason = reason
+            });
+        }
+
         public AdminActionLogQueryResult GetLogs(AdminActionLogFilter? filter = null)
         {
             return _adminActionLogRepository.GetLogs(filter ?? new AdminActionLogFilter());
