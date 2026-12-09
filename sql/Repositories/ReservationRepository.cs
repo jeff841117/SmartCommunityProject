@@ -756,7 +756,12 @@ namespace sql.Repositories
             return FillQueueTypeText(items);
         }
 
-        public List<HistoryReservationItem> GetHistoryReservations(string userKey)
+        // 取得某位使用者的歷史紀錄（已完成、已取消），依預約時間新到舊。
+        // since：只取這個時間（含）之後的紀錄；null 代表全部。
+        // 為什麼用「篩選」而不是刪除：以前讀「我的預約」時會順手刪掉一個月前的紀錄，
+        // 讀取動作改到資料，而且刪了就救不回來。現在資料一律保留，畫面要顯示多久由呼叫端決定。
+        // 之後若真的要清舊資料，應該另做排程或管理功能，不要放回讀取流程裡。
+        public List<HistoryReservationItem> GetHistoryReservations(string userKey, DateTime? since = null)
         {
             using var connection = _dbManager.CreateConnection();
             var items = connection.Query<HistoryReservationItem>(@"
@@ -771,10 +776,12 @@ namespace sql.Repositories
                 FROM Reservations r
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
                 WHERE r.UserId = @UserId AND r.Status IN (@CompletedStatus, @CancelledStatus)
+                  AND (@Since IS NULL OR r.ReservationTime >= @Since)
                 ORDER BY r.ReservationTime DESC",
                 new
                 {
                     UserId = userKey,
+                    Since = since,
                     CompletedStatus = (int)ReservationStatus.Completed,
                     CancelledStatus = (int)ReservationStatus.Cancelled
                 }).ToList();
@@ -786,25 +793,6 @@ namespace sql.Repositories
             }
 
             return items;
-        }
-
-        // 歷史紀錄超過一個月後，這裡會在載入我的預約前先做一次清理。
-        // 目前先針對已完成與已取消的資料清掉，避免歷史列表越堆越大。
-        public void DeleteHistoryReservationsOlderThan(string userKey, DateTime cutoffTime)
-        {
-            using var connection = _dbManager.CreateConnection();
-            connection.Execute(@"
-                DELETE FROM Reservations
-                WHERE UserId = @UserId
-                  AND Status IN (@CompletedStatus, @CancelledStatus)
-                  AND ReservationTime < @CutoffTime",
-                new
-                {
-                    UserId = userKey,
-                    CompletedStatus = (int)ReservationStatus.Completed,
-                    CancelledStatus = (int)ReservationStatus.Cancelled,
-                    CutoffTime = cutoffTime
-                });
         }
 
         public Equipment? GetEquipmentById(byte equipmentId)

@@ -42,9 +42,24 @@ namespace sql.Services
             _equipmentRepository.Update(equipment);
         }
 
-        public void DeleteEquipment(byte equipmentId)
+        // 刪除設備。用過的設備（有預約或排隊紀錄）不能刪：
+        // 歷史紀錄現在會一直保留（見 ReservationRepository.GetHistoryReservations），
+        // 硬刪設備會讓這些紀錄失去對應的設備，資料庫的外鍵也會擋下來。
+        // 之後若需要「下架」用過的設備，應另做停用功能（Equipment.IsEnabled），而不是刪除。
+        public ApiOperationResponse DeleteEquipment(byte equipmentId)
         {
+            if (_equipmentRepository.GetById(equipmentId) == null)
+            {
+                return ApiResponseFactory.OperationFailure("找不到這台設備，可能已經被刪除。");
+            }
+
+            if (_equipmentRepository.HasReservationOrQueueRecords(equipmentId))
+            {
+                return ApiResponseFactory.OperationFailure("這台設備已有預約或排隊紀錄，為了保留歷史資料，無法刪除。");
+            }
+
             _equipmentRepository.Delete(equipmentId);
+            return ApiResponseFactory.OperationSuccess("設備已刪除。");
         }
 
         // 這個方法把設備可用性檢查集中起來，

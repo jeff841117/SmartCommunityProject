@@ -176,7 +176,7 @@ namespace sql.Tests
         }
 
         [Fact]
-        public void 歷史紀錄與清理_只看與只刪自己的已完成與已取消()
+        public void 歷史紀錄_只看自己的已完成與已取消_讀取不刪資料()
         {
             var equipmentId = TestDatabase.ResetAndCreateEquipment(maxUsers: 1);
             var (reservations, _) = TestDatabase.CreateRepositories();
@@ -202,12 +202,15 @@ namespace sql.Tests
             Assert.Equal(ReservationDisplayHelper.GetStatusCssClass((int)ReservationStatus.Cancelled), cancelledItem.StatusCssClass);
             Assert.Equal(now.AddHours(-2), history[1].EndTime);
 
-            // 清理一個月前的：只刪自己的已完成 / 已取消。
-            reservations.DeleteHistoryReservationsOlderThan(User, now.AddDays(-30));
+            // 指定 since 時只顯示該時間之後的紀錄（「我的預約」用最近一個月）。
+            Assert.Equal(new[] { cancelled, completed }, reservations.GetHistoryReservations(User, since: now.AddDays(-30)).Select(h => h.Id));
 
-            Assert.Equal(new[] { cancelled, completed }, reservations.GetHistoryReservations(User).Select(h => h.Id));
-            Assert.Equal(1, TestDatabase.Scalar($"SELECT COUNT(*) FROM Reservations WHERE Id = {oldScheduled} AND @EquipmentId > 0", equipmentId));
-            Assert.Equal(1, TestDatabase.Scalar($"SELECT COUNT(*) FROM Reservations WHERE Id = {othersOld} AND @EquipmentId > 0", equipmentId));
+            // 讀取不會改資料：一個月前的紀錄都還在資料庫裡，不指定 since 仍查得到。
+            Assert.Equal(new[] { cancelled, completed, oldCompleted }, reservations.GetHistoryReservations(User).Select(h => h.Id));
+            foreach (var id in new[] { oldCompleted, oldScheduled, othersOld })
+            {
+                Assert.Equal(1, TestDatabase.Scalar($"SELECT COUNT(*) FROM Reservations WHERE Id = {id} AND @EquipmentId > 0", equipmentId));
+            }
         }
 
         [Fact]

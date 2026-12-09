@@ -24,9 +24,10 @@ namespace sql.Services
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            subject.CurrentUsers = RepositorySqlHelper.GetCurrentUsers(connection, equipmentId);
-            subject.WaitingQueue = RepositorySqlHelper.GetWaitingQueue(connection, equipmentId);
-            subject.StateChanged();
+            // 先查好資料，再一次交給 subject 更新；查資料庫不放在 subject 的鎖裡，避免拖慢其他請求。
+            var currentUsers = RepositorySqlHelper.GetCurrentUsers(connection, equipmentId);
+            var waitingQueue = RepositorySqlHelper.GetWaitingQueue(connection, equipmentId);
+            subject.UpdateState(currentUsers, waitingQueue);
         }
     }
 }

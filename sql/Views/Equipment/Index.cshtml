@@ -98,6 +98,15 @@
             </div>
 
             <div class="portal-content">
+                @* 刪除設備等表單送出後的結果訊息（Controller 放在 TempData） *@
+                @if (TempData["Error"] is string deleteError)
+                {
+                    <div class="alert alert-danger" role="alert">@deleteError</div>
+                }
+                @if (TempData["Success"] is string deleteSuccess)
+                {
+                    <div class="alert alert-success" role="alert">@deleteSuccess</div>
+                }
                 <section class="portal-panel">
                     <div class="portal-section-header">
                         <div>
