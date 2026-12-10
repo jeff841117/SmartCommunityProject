@@ -140,7 +140,7 @@
 - 戶別名稱不在快遞模組 JOIN 戶別資料表，而是透過新增的 `IHouseholdDirectory.GetHouseholds(ids)` 一次查出這一頁用到的戶別（包含已停用的戶，舊紀錄仍顯示戶別名稱）。登記時只能選啟用中的戶。
 - `PagedResult<T>` 從公告模組移到 SharedKernel（`SharedKernel/Api/PagedResult.cs`）；「帶時區的時間換成台灣時間」移到 `TaiwanClock.ToTaiwanTime`，公告與快遞共用。
 - 收件時間：留白代表現在，取到分鐘；可以比現在晚 5 分鐘以內（容許電腦時鐘稍快，存的時候改成現在，避免出現領取時間早於收件時間），更晚的回「收件時間不能晚於現在。」。篩選日期早於 2000 年或晚於 2100 年時當成沒填。
-- 待領取提醒：首頁（預約設備頁）最上方的 `ParcelReminderViewComponent`，以及側邊欄「我的快遞」旁的紅色數字（`_PortalSidebar.cshtml` 依 `PortalNavItem.MyParcelsKey` 查詢）。之後帳單也要顯示「未繳 N 筆」時，改成一個統一查詢件數的側邊欄 ViewComponent，避免共用版型一直加 `@inject`（審查建議）。
+- 待領取提醒：首頁（預約設備頁）最上方的 `ParcelReminderViewComponent`，以及側邊欄「我的快遞」旁的紅色數字（`_PortalSidebar.cshtml` 依 `PortalNavItem.MyParcelsKey` 查詢）。帳單模組已把側邊欄件數改成統一的 `PortalBadgeService`（見模組四）。
 - 匯出 CSV 只做一支 API `GET api/admin/parcels/export`，篩選條件與列表相同；符合的資料超過 5000 筆時回中文訊息請縮小日期範圍，不默默只匯出一部分，管理頁的「匯出 CSV」按鈕直接連過去。CSV 有 UTF-8 BOM；以 = + - @ 開頭的欄位前面加 `'`，避免 Excel 當成公式執行。
 - API：住戶用 `api/parcels/mine`、`api/parcels/mine/pending-count`，管理用 `api/admin/parcels`；操作紀錄編號 300 登記代收快遞、301 快遞已領取、302 快遞已退回。
 - 管理員多半沒有綁定戶別，所以「我的快遞」會顯示「還沒有加入任何住戶」；看全部快遞請用快遞管理頁。
@@ -165,6 +165,20 @@
 - 批次產生 2027-01 管理費時，每個啟用中的戶別都產生一筆；同一帳期、同一類型重複產生不會出現第二筆。
 - 金額只接受大於 0、最多兩位小數，錯誤訊息為中文。
 - 繳費期限已過、仍未繳的帳單在頁面與 API 都標示為逾期。
+
+### 實作時採用的做法（2026-12-10）
+
+- 新專案 `src/Modules/SmartCommunity.Billing`，資料表 `0009_AddBills.sql`（`Bills`，外鍵指向 `Households`）。類型存數字：1 管理費、2 水費、3 電費；狀態：1 未繳、2 已繳；繳費方式：1 現金、2 轉帳。
+- 逾期不另外存欄位：查詢時以「未繳且繳費期限早於今天（台灣時間）」計算，列表、我的帳單、API 都用同一個條件，日期一過就自動變逾期。
+- 防止重複：同一戶、同一帳期、同一類型只能有一筆。寫入前用 `sp_getapplock` 鎖住「帳期＋類型」（鎖跟著交易），再用唯一索引 `UX_Bills_Household_Period_Type` 做最後把關；單筆新增撞到唯一索引時回中文訊息，批次產生則略過已有帳單的戶並回報「新增幾戶、略過幾戶」。
+- 金額：大於 0、最多兩位小數、上限 1,000,000 元。帳期接受 2027-01、2027-1、2027/01，一律存成 `yyyy-MM`，年份限 2000～2100。
+- 只能刪除未繳的帳單（開錯單用）；已繳的帳單不能刪、也不能再標記一次。標記已繳的條件寫進 UPDATE 的 WHERE，兩位管理員同時標記只有一次成功。繳費日期預設今天，不能晚於今天。
+- 側邊欄件數改由網站層的 `PortalBadgeService`（Scoped，同一個請求只查一次）統一提供：「我的快遞」顯示待領取件數、「我的帳單」顯示未繳筆數。之後新增別的件數，只要在這個服務加一個 key（採用快遞模組的審查建議）。
+- 匯出 CSV `GET api/admin/bills/export`，篩選條件與列表相同，超過 5000 筆時回中文訊息請先選帳期；UTF-8 BOM 與防公式處理同快遞模組。
+- `sp_getapplock` 拿不到鎖（等超過 15 秒或死結）時回「其他管理員正在新增同一期的帳單，請稍後再試一次。」，不在沒鎖的情況下寫入。帳期參數以 CHAR(7) 型別送出，比較時可以直接用索引。
+- 帳單與快遞管理頁的「匯出 CSV」先用 fetch 取檔：超過上限時把中文訊息顯示在頁面上，不會開出一整頁 JSON（審查建議）。
+- 之後可改進：側邊欄每畫一次會由快遞、帳單各查一次戶別（共 4 個小查詢，都有索引）。模組再變多時，改成 `PortalBadgeService` 先查一次戶別，再把戶別編號傳給各模組的計數方法（審查建議，暫不處理）。
+- API：住戶用 `api/bills/mine`，管理用 `api/admin/bills`（含 `households`、`management-fees`、`{id}/pay`、`DELETE {id}`）；操作紀錄編號 400 新增帳單、401 批次產生帳單、402 帳單標記已繳、403 刪除帳單。
 
 ## 7. 驗證方式
 
@@ -191,4 +205,4 @@
 - [x] 模組一：住戶／房號（`0006_AddHouseholds.sql`、`Identity/Households`、`/Households/Index`、`/Households/Mine`、`/api/households`）
 - [x] 模組二：公告（`0007_AddAnnouncements.sql`、`SmartCommunity.Announcements`、`/Announcements/Index`、`/Announcements/Manage`、`/api/announcements`、`/api/admin/announcements`）
 - [x] 模組三：快遞（`0008_AddParcels.sql`、`SmartCommunity.Parcels`、`/Parcels/Mine`、`/Parcels/Manage`、`/api/parcels`、`/api/admin/parcels`）
-- [ ] 模組四：帳單
+- [x] 模組四：帳單（`0009_AddBills.sql`、`SmartCommunity.Billing`、`/Bills/Mine`、`/Bills/Manage`、`/api/bills`、`/api/admin/bills`）

@@ -1,26 +1,25 @@
 using Microsoft.AspNetCore.Mvc;
 using SmartCommunity.Web.Services;
+using SmartCommunity.Web.Models;
 
 namespace SmartCommunity.Web.ViewComponents
 {
     // 待領取快遞提醒（第 4 階段模組三）。放在住戶登入後的首頁（預約設備）最上方。
     // 用法：@await Component.InvokeAsync("ParcelReminder")。沒有待領取的快遞時什麼都不顯示。
-    // 側邊欄「我的快遞」旁的件數由 _PortalSidebar 自己查（見該檔）。
+    // 件數和側邊欄「我的快遞」旁的數字共用 PortalBadgeService，同一個請求只查一次。
     public class ParcelReminderViewComponent : ViewComponent
     {
-        private readonly ParcelService _parcelService;
-        private readonly CurrentUserService _currentUserService;
+        private readonly PortalBadgeService _portalBadges;
 
-        public ParcelReminderViewComponent(ParcelService parcelService, CurrentUserService currentUserService)
+        public ParcelReminderViewComponent(PortalBadgeService portalBadges)
         {
-            _parcelService = parcelService;
-            _currentUserService = currentUserService;
+            _portalBadges = portalBadges;
         }
 
         public IViewComponentResult Invoke()
         {
-            var pendingCount = _parcelService.GetPendingCount(_currentUserService.GetCurrentUser());
-            return pendingCount == 0 ? Content(string.Empty) : View(pendingCount);
+            var badge = _portalBadges.GetBadge(PortalNavigation.MyParcelsKey);
+            return badge is null ? Content(string.Empty) : View(badge.Count);
         }
     }
 }

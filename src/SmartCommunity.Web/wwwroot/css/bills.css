@@ -1,0 +1,84 @@
+/* 我的帳單、帳單管理的樣式；版型與元件沿用 portal-shell.css。 */
+
+/* ── 我的帳單 ── */
+.bill-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2rem;
+}
+
+.bill-summary > div {
+    display: flex;
+    flex-direction: column;
+}
+
+.bill-summary-value {
+    font-size: 1.35rem;
+}
+
+.bill-overdue-alert {
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+    border-radius: 12px;
+    color: #b91c1c;
+    padding: 0.7rem 1rem;
+}
+
+.bill-list {
+    display: grid;
+    /* 欄寬可以縮到比內容窄：否則不折行的長文字會把整欄撐寬，手機上整頁左右溢出。 */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+}
+
+.bill-card {
+    background: #fff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 18px;
+    padding: 1rem 1.2rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+/* 未繳：左邊黃色；逾期：左邊紅色加淡紅底，一眼看出要先繳哪一筆。 */
+.bill-card.is-unpaid {
+    border-left: 6px solid #f59e0b;
+}
+
+.bill-card.is-overdue {
+    border-left: 6px solid #dc2626;
+    background: #fff7f7;
+}
+
+.bill-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.3rem;
+}
+
+.bill-card-title {
+    font-weight: 700;
+    font-size: 1.05rem;
+}
+
+/* 金額靠右；空間不夠時（手機）會換到下一行。 */
+.bill-card-amount {
+    margin-left: auto;
+    font-size: 1.1rem;
+    white-space: nowrap;
+}
+
+.bill-overdue-text {
+    color: #b91c1c;
+    font-weight: 600;
+}
+
+/* ── 帳單管理 ── */
+.bill-table td {
+    white-space: nowrap;
+}
+
+.bill-table tr.bill-row-overdue td {
+    background-color: #fff1f2;
+}

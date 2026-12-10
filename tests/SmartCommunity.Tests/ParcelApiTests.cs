@@ -23,6 +23,7 @@ namespace SmartCommunity.Tests
             _factory = factory;
             Execute(@"
                 DELETE FROM Parcels;
+                DELETE FROM Bills;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;");
             CreateAccount("pcl_api_manager", "manager");

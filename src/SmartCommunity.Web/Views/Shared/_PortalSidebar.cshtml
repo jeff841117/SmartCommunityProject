@@ -1,11 +1,7 @@
 @model SmartCommunity.Web.Models.PortalSidebarModel
 @* 共用側邊欄：項目與順序定義在 Models/PortalNavigation.cs，這裡只負責畫出來並標示目前所在頁面。 *@
-@* 「我的快遞」旁顯示這一戶待領取的件數（0 件不顯示）。每次畫側邊欄查一次，資料量是單一戶的 COUNT，成本很低。 *@
-@inject ParcelService ParcelService
-@inject SmartCommunity.Web.Services.CurrentUserService CurrentUserService
-@{
-    var pendingParcelCount = ParcelService.GetPendingCount(CurrentUserService.GetCurrentUser());
-}
+@* 項目旁的數字（我的快遞待領取、我的帳單未繳）由 PortalBadgeService 提供，0 不顯示；同一個請求只查一次。 *@
+@inject SmartCommunity.Web.Services.PortalBadgeService PortalBadges
 <aside class="portal-sidebar">
     <div class="portal-brand">
         <h1>@PortalNavigation.BrandName</h1>
@@ -25,11 +21,12 @@
             <span class="portal-nav-title">會員功能</span>
             @foreach (var item in PortalNavigation.MemberItems)
             {
+                var badge = PortalBadges.GetBadge(item.Key);
                 <a class="portal-nav-link @(item.Key == Model.ActiveKey ? "is-active" : null)" href="@item.Href">
                     @item.Text
-                    @if (item.Key == PortalNavItem.MyParcelsKey && pendingParcelCount > 0)
+                    @if (badge is not null)
                     {
-                        <span class="portal-nav-count" aria-label="待領取 @pendingParcelCount 件">@pendingParcelCount</span>
+                        <span class="portal-nav-count" aria-label="@badge.Label">@badge.Count</span>
                     }
                 </a>
             }

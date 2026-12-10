@@ -31,6 +31,7 @@ namespace SmartCommunity.Tests
         public static TheoryData<string, Type> ModuleAssemblies => new()
         {
             { "SmartCommunity.Announcements", typeof(AnnouncementService) },
+            { "SmartCommunity.Billing", typeof(BillService) },
             { "SmartCommunity.Identity", typeof(AccountService) },
             { "SmartCommunity.Parcels", typeof(ParcelService) },
             { "SmartCommunity.Reservations", typeof(ReservationService) }

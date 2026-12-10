@@ -111,9 +111,12 @@ builder.Services.AddReservationsModule();                           // 設備、
 builder.Services.AddIdentityModule(builder.Configuration);          // 帳號、登入驗證、忘記密碼（含背景寄信）、住戶／房號
 builder.Services.AddAnnouncementsModule();                          // 社區公告（依住戶棟別篩選，透過 IHouseholdDirectory）
 builder.Services.AddParcelsModule();                                // 快遞代收（同一戶成員共用清單，透過 IHouseholdDirectory）
+builder.Services.AddBillingModule();                                // 社區帳單（批次產生用啟用中戶別，透過 IHouseholdDirectory）
 
 // 網站自己的服務：目前登入者（從認證 Cookie 讀出，依賴 HttpContext，所以留在網站）。
 builder.Services.AddScoped<CurrentUserService>();
+// 側邊欄數字徽章（我的快遞待領取、我的帳單未繳）：每個請求一份，同一請求只查一次。
+builder.Services.AddScoped<PortalBadgeService>();
 // 全域例外處理：API / AJAX 請求發生未處理的例外時，回傳統一格式的 JSON，不外洩例外原文（見 GlobalExceptionHandler）。
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 

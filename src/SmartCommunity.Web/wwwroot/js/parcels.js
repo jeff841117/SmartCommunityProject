@@ -153,4 +153,46 @@
         statusModal.hide();
         reloadWithMessage(result.body.message || '已更新快遞狀態。');
     });
+
+    // ── 匯出 CSV ──
+    // 不直接開連結：資料超過一次匯出的上限時，API 回 400 + JSON，直接開連結會看到一整頁 JSON。
+    // 先用 fetch 取檔，失敗就把中文訊息顯示在頁面上；成功再把檔案交給瀏覽器下載。
+    const exportLink = document.getElementById('exportLink');
+    exportLink.addEventListener('click', async function (event) {
+        event.preventDefault();
+        hideMessage(pageMessage);
+        let response;
+        try {
+            response = await fetch(exportLink.href, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        } catch (error) {
+            showMessage(pageMessage, '連線失敗，請確認網路後再試一次。', true);
+            return;
+        }
+
+        if (!response.ok) {
+            let message = '匯出失敗，請稍後再試。';
+            try {
+                message = (await response.json()).message || message;
+            } catch (error) {
+                // 回應不是 JSON 時沿用通用訊息。
+            }
+            showMessage(pageMessage, message, true);
+            return;
+        }
+
+        // 檔名從 Content-Disposition 取（伺服器用 filename*=UTF-8'' 送中文檔名）；取不到就用預設名稱。
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+        const plainName = /filename="?([^";]+)"?/i.exec(disposition);
+        const fileName = encodedName ? decodeURIComponent(encodedName[1]) : (plainName ? plainName[1] : 'parcels.csv');
+
+        const url = URL.createObjectURL(await response.blob());
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+    });
 })();

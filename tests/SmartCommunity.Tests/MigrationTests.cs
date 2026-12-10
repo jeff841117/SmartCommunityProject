@@ -11,7 +11,7 @@ namespace SmartCommunity.Tests
     {
         private static readonly string[] ExpectedTables =
         {
-            "Equipment", "member", "Reservations", "WaitingQueue", "PasswordResetCodes", "AdminActionLogs", "Households", "Announcements", "AnnouncementTargets", "Parcels"
+            "Equipment", "member", "Reservations", "WaitingQueue", "PasswordResetCodes", "AdminActionLogs", "Households", "Announcements", "AnnouncementTargets", "Parcels", "Bills"
         };
 
         [Fact]
@@ -57,7 +57,8 @@ namespace SmartCommunity.Tests
             "sql.Database.Migrations.0005_AddMemberUniqueIndexes.sql",
             "sql.Database.Migrations.0006_AddHouseholds.sql",
             "sql.Database.Migrations.0007_AddAnnouncements.sql",
-            "sql.Database.Migrations.0008_AddParcels.sql"
+            "sql.Database.Migrations.0008_AddParcels.sql",
+            "sql.Database.Migrations.0009_AddBills.sql"
         };
 
         [Fact]
