@@ -367,3 +367,18 @@ body.portal-body {
         grid-template-columns: 1fr;
     }
 }
+
+/* 側邊欄項目旁的數字徽章（例如「我的快遞」的待領取件數，見 _PortalSidebar.cshtml）。 */
+.portal-nav-count {
+    display: inline-block;
+    min-width: 1.4rem;
+    margin-left: 0.4rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.4rem;
+    text-align: center;
+}

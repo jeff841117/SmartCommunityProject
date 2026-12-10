@@ -180,13 +180,13 @@ namespace SmartCommunity.Announcements
 
             // 沒填上架時間就是「現在」，同樣取到分鐘（往前取整）：資料庫 DATETIME 會把毫秒四捨五入，
             // 不取整的話存進去的時間可能比現在晚幾毫秒，剛發布的公告就會短暫看不到。
-            var publishAt = TrimToMinute(input.PublishAt.HasValue ? ToTaiwanTime(input.PublishAt.Value) : now);
+            var publishAt = TrimToMinute(input.PublishAt.HasValue ? TaiwanClock.ToTaiwanTime(input.PublishAt.Value) : now);
             if (publishAt < EarliestTime || publishAt >= LatestTime)
             {
                 throw new BusinessRuleException("上架時間不正確，請重新選擇。");
             }
 
-            DateTime? expireAt = input.ExpireAt.HasValue ? TrimToMinute(ToTaiwanTime(input.ExpireAt.Value)) : null;
+            DateTime? expireAt = input.ExpireAt.HasValue ? TrimToMinute(TaiwanClock.ToTaiwanTime(input.ExpireAt.Value)) : null;
             if (expireAt.HasValue)
             {
                 if (expireAt.Value >= LatestTime)
@@ -230,17 +230,6 @@ namespace SmartCommunity.Announcements
             _repository.GetAnnouncement(id) is null
                 ? new BusinessRuleException("找不到這則公告，請重新整理頁面。")
                 : new BusinessRuleException(withdrawnMessage);
-
-        // API 可能收到帶時區的時間（例如 Swagger 送 2026-12-11T01:00:00Z）：
-        // - 結尾是 Z（UTC）→ 換成台灣時間；
-        // - 帶 +08:00 這類位移 → System.Text.Json 會先換成主機時間（Local），再換回 UTC 後轉台灣時間，跟主機時區無關；
-        // - 沒有時區（網頁的 datetime-local）→ 直接當成台灣時間。
-        private static DateTime ToTaiwanTime(DateTime value) => value.Kind switch
-        {
-            DateTimeKind.Utc => TaiwanClock.FromUtc(value),
-            DateTimeKind.Local => TaiwanClock.FromUtc(value.ToUniversalTime()),
-            _ => value
-        };
 
         private static DateTime TrimToMinute(DateTime value) =>
             new(value.Year, value.Month, value.Day, value.Hour, value.Minute, 0, DateTimeKind.Unspecified);

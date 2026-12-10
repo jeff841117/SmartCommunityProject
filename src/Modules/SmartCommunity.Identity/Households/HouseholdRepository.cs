@@ -122,6 +122,15 @@ namespace SmartCommunity.Identity.Households
             return detail;
         }
 
+        // 依編號查多戶（包含已停用的戶），給 IHouseholdDirectory.GetHouseholds 使用。
+        public List<HouseholdSummary> GetSummaries(IReadOnlyCollection<int> householdIds)
+        {
+            using var connection = _dbManager.CreateConnection();
+            return connection.Query<HouseholdSummary>(
+                "SELECT Id, Building, Floor, Unit FROM Households WHERE Id IN @Ids",
+                new { Ids = householdIds.Distinct().ToArray() }).ToList();
+        }
+
         public HouseholdSummary? GetSummary(int householdId)
         {
             using var connection = _dbManager.CreateConnection();

@@ -12,6 +12,10 @@ namespace SmartCommunity.SharedKernel.Households
 
         // 所有啟用中的戶別，依棟別、樓層、門牌排序（例如帳單批次產生時使用）。
         IReadOnlyList<HouseholdSummary> GetActiveHouseholds();
+
+        // 依編號查多戶（包含已停用的戶）：列表要顯示歷史紀錄的戶別名稱時使用（例如快遞紀錄）。
+        // 查不到的編號不會出現在結果裡。
+        IReadOnlyDictionary<int, HouseholdSummary> GetHouseholds(IReadOnlyCollection<int> householdIds);
     }
 
     // 戶別的精簡資料：只放其他模組需要的欄位。

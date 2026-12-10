@@ -29,6 +29,7 @@
     <Using Include="SmartCommunity.Announcements" />
     <Using Include="SmartCommunity.Identity" />
     <Using Include="SmartCommunity.Identity.Households" />
+    <Using Include="SmartCommunity.Parcels" />
     <Using Include="SmartCommunity.Reservations" />
   </ItemGroup>
 

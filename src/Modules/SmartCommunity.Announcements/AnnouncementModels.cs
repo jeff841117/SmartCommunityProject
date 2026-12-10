@@ -103,18 +103,6 @@ namespace SmartCommunity.Announcements
         public int PageSize { get; set; } = 20;
     }
 
-    public class PagedResult<T>
-    {
-        public List<T> Items { get; set; } = new();
-        public int TotalCount { get; set; }
-        public int Page { get; set; }
-        public int PageSize { get; set; }
-
-        public int TotalPages => PageSize <= 0 ? 1 : Math.Max(1, (int)Math.Ceiling(TotalCount / (double)PageSize));
-        public bool HasPreviousPage => Page > 1;
-        public bool HasNextPage => Page < TotalPages;
-    }
-
     // 公告模組的操作紀錄編號（200～299，見 AdminActionCatalog）。
     public static class AnnouncementAuditCodes
     {

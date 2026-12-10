@@ -21,6 +21,7 @@ namespace SmartCommunity.Tests
         {
             _admin = new CurrentUser { UserId = _adminId, UserName = "hh_admin", Role = "manager" };
             Execute(@"
+                DELETE FROM Parcels;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;
                 DELETE FROM member WHERE userName LIKE 'hh[_]test[_]%';");

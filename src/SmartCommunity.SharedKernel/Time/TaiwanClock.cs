@@ -37,6 +37,17 @@ namespace SmartCommunity.SharedKernel.Time
         // 把 UTC 時間換成台灣時間（例如資料來源給的是 UTC 時）。
         public static DateTime FromUtc(DateTime utcTime) => TimeZoneInfo.ConvertTimeFromUtc(utcTime, TaiwanTimeZone);
 
+        // 把 API 收到的時間統一成台灣時間（各模組的輸入驗證共用）：
+        // - 結尾是 Z（UTC，Kind = Utc）→ 換成台灣時間；
+        // - 帶 +08:00 這類位移 → System.Text.Json 會先換成主機時間（Kind = Local），再換回 UTC 後轉台灣時間，跟主機時區無關；
+        // - 沒有時區（網頁的 datetime-local 或 date）→ 直接當成台灣時間。
+        public static DateTime ToTaiwanTime(DateTime value) => value.Kind switch
+        {
+            DateTimeKind.Utc => FromUtc(value),
+            DateTimeKind.Local => FromUtc(value.ToUniversalTime()),
+            _ => value
+        };
+
         private static TimeZoneInfo ResolveTaiwanTimeZone()
         {
             try

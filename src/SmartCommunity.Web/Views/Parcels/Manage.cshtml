@@ -1,0 +1,302 @@
+@model SmartCommunity.Web.Models.ParcelManagementPageViewModel
+@{
+    ViewData["Title"] = "快遞管理";
+    Layout = "";
+    var items = Model.QueryResult.Items;
+    var filter = Model.Filter;
+    // 匯出 CSV 沿用目前的篩選條件（不含分頁）。
+    var exportQuery = new Dictionary<string, string?>
+    {
+        ["HouseholdId"] = filter.HouseholdId?.ToString(),
+        ["Status"] = filter.Status?.ToString(),
+        ["ReceivedFrom"] = filter.ReceivedFrom?.ToString("yyyy-MM-dd"),
+        ["ReceivedTo"] = filter.ReceivedTo?.ToString("yyyy-MM-dd"),
+        ["Keyword"] = filter.Keyword
+    }.Where(pair => !string.IsNullOrWhiteSpace(pair.Value));
+    var exportUrl = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString("/api/admin/parcels/export", exportQuery);
+}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@ViewData["Title"]</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="~/css/portal-shell.css" rel="stylesheet" asp-append-version="true">
+    <link href="~/css/parcels.css" rel="stylesheet" asp-append-version="true">
+</head>
+<body class="portal-body">
+    @* 登記代收 *@
+    <div class="modal fade portal-modal" id="registerModal" tabindex="-1" aria-labelledby="registerModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="registerModalTitle">登記代收快遞</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <form id="registerForm" novalidate>
+                    <div class="modal-body">
+                        <div id="registerFormError" class="alert alert-danger d-none" role="alert"></div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label" for="parcelHousehold">收件戶別</label>
+                                <select id="parcelHousehold" class="form-select">
+                                    <option value="">請選擇戶別</option>
+                                    @foreach (var household in Model.Households)
+                                    {
+                                        <option value="@household.Id">@household.Label</option>
+                                    }
+                                </select>
+                                @if (Model.Households.Count == 0)
+                                {
+                                    <div class="portal-form-note">目前沒有啟用中的戶別，請先到「住戶管理」建立戶別。</div>
+                                }
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="parcelCarrier">物流業者</label>
+                                <input id="parcelCarrier" class="form-control" maxlength="@ParcelService.CarrierMaxLength" list="carrierSuggestions" autocomplete="off" placeholder="例如：黑貓宅急便" />
+                                <datalist id="carrierSuggestions">
+                                    <option value="黑貓宅急便"></option>
+                                    <option value="新竹物流"></option>
+                                    <option value="中華郵政"></option>
+                                    <option value="嘉里大榮"></option>
+                                    <option value="宅配通"></option>
+                                </datalist>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="parcelDescription">品項描述</label>
+                                <input id="parcelDescription" class="form-control" maxlength="@ParcelService.DescriptionMaxLength" autocomplete="off" placeholder="例如：紙箱一件" />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="parcelTracking">追蹤號碼（選填）</label>
+                                <input id="parcelTracking" class="form-control" maxlength="@ParcelService.TrackingNumberMaxLength" autocomplete="off" />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="parcelReceivedAt">收件時間</label>
+                                <input id="parcelReceivedAt" class="form-control" type="datetime-local" />
+                                <div class="portal-form-note">留白代表現在。</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="portal-btn portal-btn-neutral" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="portal-btn portal-btn-primary" id="registerSubmit">登記</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    @* 標記已領取 / 已退回：同一個視窗，依按下的按鈕切換欄位。 *@
+    <div class="modal fade portal-modal" id="statusModal" tabindex="-1" aria-labelledby="statusModalTitle" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="statusModalTitle">標記已領取</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <form id="statusForm" novalidate>
+                    <div class="modal-body">
+                        <div id="statusFormError" class="alert alert-danger d-none" role="alert"></div>
+                        <p class="mb-3" id="statusParcelText"></p>
+                        <div id="pickupFields">
+                            <label class="form-label" for="pickedUpBy">領取人</label>
+                            <input id="pickedUpBy" class="form-control" maxlength="@ParcelService.PickedUpByMaxLength" autocomplete="off" />
+                            <div class="portal-form-note">本人領取填「本人」；代領請寫代領人的名字。</div>
+                        </div>
+                        <div id="returnFields" class="d-none">
+                            <label class="form-label" for="returnReason">退回原因</label>
+                            <textarea id="returnReason" class="form-control" rows="3" maxlength="@ParcelService.ReturnReasonMaxLength" placeholder="例如：超過保管期限 7 天未領取"></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="portal-btn portal-btn-neutral" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="portal-btn portal-btn-primary" id="statusSubmit">確認</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="portal-shell">
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("parcels-manage", "快遞管理後台", true))" />
+
+        <main class="portal-main">
+            <div class="portal-topbar">
+                <div class="portal-topbar-title">
+                    <h1>快遞管理</h1>
+                    <p>登記管理室代收的快遞，住戶領取或退回時更新狀態。</p>
+                </div>
+                <div class="portal-user-panel">
+                    <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
+                </div>
+            </div>
+
+            <div class="portal-content">
+                <div id="pageMessage" class="alert d-none" role="alert"></div>
+
+                <section class="portal-panel mb-4">
+                    <div class="portal-section-header">
+                        <div>
+                            <h2 class="portal-section-title">查詢條件</h2>
+                            <p class="portal-section-subtitle">可依戶別、狀態、收件日期與關鍵字篩選；匯出 CSV 會套用相同條件。</p>
+                        </div>
+                        <div class="portal-toolbar">
+                            <button type="button" class="portal-btn portal-btn-primary" id="registerParcelButton">登記代收</button>
+                            <a class="portal-btn portal-btn-outline" href="@exportUrl">匯出 CSV</a>
+                        </div>
+                    </div>
+
+                    <form method="get" class="portal-grid three">
+                        <div>
+                            <label class="form-label" asp-for="Filter.HouseholdId">戶別</label>
+                            <select asp-for="Filter.HouseholdId" class="form-select">
+                                <option value="">全部</option>
+                                @foreach (var household in Model.Households)
+                                {
+                                    <option value="@household.Id">@household.Label</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" asp-for="Filter.Status">狀態</label>
+                            <select asp-for="Filter.Status" class="form-select">
+                                <option value="">全部</option>
+                                @foreach (var status in ParcelStatuses.Names)
+                                {
+                                    <option value="@status.Key">@status.Value</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" asp-for="Filter.Keyword">業者 / 追蹤號碼 / 品項</label>
+                            <input asp-for="Filter.Keyword" class="form-control" placeholder="例如 黑貓" />
+                        </div>
+                        <div>
+                            <label class="form-label" asp-for="Filter.ReceivedFrom">收件日期（起）</label>
+                            <input asp-for="Filter.ReceivedFrom" type="date" class="form-control" value="@filter.ReceivedFrom?.ToString("yyyy-MM-dd")" />
+                        </div>
+                        <div>
+                            <label class="form-label" asp-for="Filter.ReceivedTo">收件日期（迄）</label>
+                            <input asp-for="Filter.ReceivedTo" type="date" class="form-control" value="@filter.ReceivedTo?.ToString("yyyy-MM-dd")" />
+                        </div>
+                        <input asp-for="Filter.Page" type="hidden" value="1" />
+                        <div class="d-flex align-items-end gap-2">
+                            <button type="submit" class="portal-btn portal-btn-primary">開始搜尋</button>
+                            <a href="/Parcels/Manage" class="portal-btn portal-btn-outline">清除條件</a>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="portal-panel">
+                    <div class="portal-section-header">
+                        <div>
+                            <h2 class="portal-section-title">快遞清單</h2>
+                            <p class="portal-section-subtitle">
+                                共 <strong>@Model.QueryResult.TotalCount</strong> 件，
+                                第 <strong>@Model.QueryResult.Page</strong> / <strong>@Model.QueryResult.TotalPages</strong> 頁。待領取排在最前面。
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="portal-table-panel">
+                        <div class="portal-table-wrap">
+                            <table class="portal-table parcel-table table table-hover table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>收件時間</th>
+                                        <th>戶別</th>
+                                        <th>物流業者</th>
+                                        <th>品項</th>
+                                        <th>追蹤號碼</th>
+                                        <th>狀態</th>
+                                        <th>處理紀錄</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @if (items.Any())
+                                    {
+                                        @foreach (var item in items)
+                                        {
+                                            <tr data-parcel-id="@item.Id" data-label="@item.HouseholdLabel · @item.Carrier · @item.Description">
+                                                <td>@item.ReceivedAt.ToString("yyyy/MM/dd HH:mm")</td>
+                                                <td class="fw-semibold">@item.HouseholdLabel</td>
+                                                <td>@item.Carrier</td>
+                                                <td class="parcel-text-cell">@item.Description</td>
+                                                <td>@(item.TrackingNumber ?? "—")</td>
+                                                <td>
+                                                    <span class="portal-badge @(item.Status switch { ParcelStatuses.Pending => "portal-badge-warning", ParcelStatuses.PickedUp => "portal-badge-success", _ => "portal-badge-info" })">@item.StatusText</span>
+                                                </td>
+                                                <td class="parcel-text-cell">
+                                                    @if (item.Status == ParcelStatuses.PickedUp)
+                                                    {
+                                                        @($"{item.PickedUpAt:yyyy/MM/dd HH:mm} 領取人：{item.PickedUpBy}")
+                                                    }
+                                                    else if (item.Status == ParcelStatuses.Returned)
+                                                    {
+                                                        @($"{item.ReturnedAt:yyyy/MM/dd HH:mm} 退回：{item.ReturnReason}")
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted">—</span>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (item.Status == ParcelStatuses.Pending)
+                                                    {
+                                                        <div class="d-flex flex-nowrap gap-2">
+                                                            <button type="button" class="btn btn-outline-success btn-sm pickup-parcel-btn">已領取</button>
+                                                            <button type="button" class="btn btn-outline-danger btn-sm return-parcel-btn">退回</button>
+                                                        </div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted">—</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <tr>
+                                            <td colspan="8" class="text-center text-muted py-4">目前沒有符合條件的快遞。可以按「登記代收」登記第一件。</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+                        <a class="portal-btn portal-btn-outline @(Model.QueryResult.HasPreviousPage ? "" : "disabled")"
+                           asp-action="Manage"
+                           asp-route-HouseholdId="@filter.HouseholdId"
+                           asp-route-Status="@filter.Status"
+                           asp-route-ReceivedFrom="@filter.ReceivedFrom?.ToString("yyyy-MM-dd")"
+                           asp-route-ReceivedTo="@filter.ReceivedTo?.ToString("yyyy-MM-dd")"
+                           asp-route-Keyword="@filter.Keyword"
+                           asp-route-Page="@(Model.QueryResult.Page - 1)">上一頁</a>
+
+                        <span class="portal-form-note">目前第 @Model.QueryResult.Page / @Model.QueryResult.TotalPages 頁</span>
+
+                        <a class="portal-btn portal-btn-outline @(Model.QueryResult.HasNextPage ? "" : "disabled")"
+                           asp-action="Manage"
+                           asp-route-HouseholdId="@filter.HouseholdId"
+                           asp-route-Status="@filter.Status"
+                           asp-route-ReceivedFrom="@filter.ReceivedFrom?.ToString("yyyy-MM-dd")"
+                           asp-route-ReceivedTo="@filter.ReceivedTo?.ToString("yyyy-MM-dd")"
+                           asp-route-Keyword="@filter.Keyword"
+                           asp-route-Page="@(Model.QueryResult.Page + 1)">下一頁</a>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/parcels.js" asp-append-version="true"></script>
+</body>
+</html>

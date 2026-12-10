@@ -89,6 +89,11 @@ namespace SmartCommunity.Identity.Households
 
         public IReadOnlyList<HouseholdSummary> GetActiveHouseholds() => _repository.GetActiveHouseholds();
 
+        public IReadOnlyDictionary<int, HouseholdSummary> GetHouseholds(IReadOnlyCollection<int> householdIds) =>
+            householdIds.Count == 0
+                ? new Dictionary<int, HouseholdSummary>()
+                : _repository.GetSummaries(householdIds).ToDictionary(h => h.Id);
+
         // ── 戶別的新增、修改、停用 ──
 
         public HouseholdDetail CreateHousehold(HouseholdInput? input, CurrentUser actor)
