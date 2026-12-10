@@ -240,7 +240,9 @@ namespace SmartCommunity.Tests
                 (manager, "/Announcements/Index"),
                 (manager, "/Announcements/Manage"),
                 (manager, "/Parcels/Mine"),
-                (manager, "/Parcels/Manage")
+                (manager, "/Parcels/Manage"),
+                (manager, "/Bills/Mine"),
+                (manager, "/Bills/Manage")
             };
 
             var checkedForms = 0;

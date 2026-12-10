@@ -37,6 +37,7 @@ namespace SmartCommunity.Tests
                 DELETE FROM AnnouncementTargets;
                 DELETE FROM Announcements;
                 DELETE FROM Parcels;
+                DELETE FROM Bills;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;
                 DELETE FROM member WHERE userName LIKE 'ann[_]test[_]%';");

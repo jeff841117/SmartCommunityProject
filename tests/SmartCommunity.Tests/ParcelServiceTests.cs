@@ -42,6 +42,7 @@ namespace SmartCommunity.Tests
             _admin = new CurrentUser { UserId = _adminId, UserName = "pcl_admin", Role = "manager" };
             Execute(@"
                 DELETE FROM Parcels;
+                DELETE FROM Bills;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;
                 DELETE FROM member WHERE userName LIKE 'pcl[_]test[_]%';");

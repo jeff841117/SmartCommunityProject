@@ -1,0 +1,117 @@
+@model SmartCommunity.Web.Models.MyBillsPageViewModel
+@{
+    ViewData["Title"] = "我的帳單";
+    Layout = "";
+    var view = Model.View;
+    var result = view.Bills;
+}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@ViewData["Title"]</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="~/css/portal-shell.css" rel="stylesheet" asp-append-version="true">
+    <link href="~/css/bills.css" rel="stylesheet" asp-append-version="true">
+</head>
+<body class="portal-body">
+    <div class="portal-shell">
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel(PortalNavigation.MyBillsKey, "會員帳單", Model.IsManager))" />
+
+        <main class="portal-main">
+            <div class="portal-topbar">
+                <div class="portal-topbar-title">
+                    <h1>我的帳單</h1>
+                    <p>這一戶的管理費、水費、電費。同一戶的成員看到的是同一份。</p>
+                </div>
+                <div class="portal-user-panel">
+                    <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
+                </div>
+            </div>
+
+            <div class="portal-content">
+                @if (!view.HasHousehold)
+                {
+                    <section class="portal-panel">
+                        <h2 class="portal-section-title">你的帳號還沒有加入任何住戶</h2>
+                        <p class="portal-section-subtitle mb-0">加入住戶後，這一戶的帳單就會顯示在這裡。請聯絡管理室幫你加入住戶。</p>
+                    </section>
+                }
+                else
+                {
+                    <section class="portal-panel mb-4">
+                        <div class="bill-summary">
+                            <div>
+                                <span class="portal-form-note">住戶</span>
+                                <strong class="bill-summary-value">@view.HouseholdLabel</strong>
+                            </div>
+                            <div>
+                                <span class="portal-form-note">未繳</span>
+                                <strong class="bill-summary-value">@view.UnpaidCount 筆</strong>
+                            </div>
+                            <div>
+                                <span class="portal-form-note">未繳總額</span>
+                                <strong class="bill-summary-value @(view.UnpaidTotal > 0 ? "text-danger" : "")">@view.UnpaidTotalText</strong>
+                            </div>
+                        </div>
+                        @if (view.OverdueCount > 0)
+                        {
+                            <div class="bill-overdue-alert mt-3" role="alert">有 <strong>@view.OverdueCount</strong> 筆帳單已經超過繳費期限，請儘快到管理室繳費。</div>
+                        }
+                        <p class="portal-form-note mt-2 mb-0">目前請到管理室以現金或轉帳繳費，繳費後由管理室登記。</p>
+                    </section>
+
+                    @if (result.Items.Count == 0)
+                    {
+                        <section class="portal-panel">
+                            <h2 class="portal-section-title">目前沒有帳單</h2>
+                            <p class="portal-section-subtitle mb-0">管理室開出帳單後會顯示在這裡。</p>
+                        </section>
+                    }
+                    else
+                    {
+                        <div class="bill-list">
+                            @foreach (var item in result.Items)
+                            {
+                                <article class="bill-card @(item.IsOverdue ? "is-overdue" : item.Status == BillStatuses.Unpaid ? "is-unpaid" : "")">
+                                    <div class="bill-card-head">
+                                        <span class="portal-badge @BillBadge(item)">@item.StatusText</span>
+                                        <span class="bill-card-title">@item.Period @item.BillTypeText</span>
+                                        <strong class="bill-card-amount">@item.AmountText</strong>
+                                    </div>
+                                    @if (item.Status == BillStatuses.Paid)
+                                    {
+                                        <div class="portal-form-note">@item.PaidDate?.ToString("yyyy/MM/dd") 以@(item.PaymentMethodText)繳費</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="portal-form-note @(item.IsOverdue ? "bill-overdue-text" : "")">繳費期限 @item.DueDate.ToString("yyyy/MM/dd")@(item.IsOverdue ? "（已逾期）" : "")</div>
+                                    }
+                                </article>
+                            }
+                        </div>
+
+                        @if (result.TotalPages > 1)
+                        {
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+                                <a class="portal-btn portal-btn-outline @(result.HasPreviousPage ? "" : "disabled")" asp-action="Mine" asp-route-page="@(result.Page - 1)">上一頁</a>
+                                <span class="portal-form-note">目前第 @result.Page / @result.TotalPages 頁</span>
+                                <a class="portal-btn portal-btn-outline @(result.HasNextPage ? "" : "disabled")" asp-action="Mine" asp-route-page="@(result.Page + 1)">下一頁</a>
+                            </div>
+                        }
+                    }
+                }
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
+@functions {
+    // 狀態標籤顏色：逾期紅色、未繳黃色、已繳綠色。
+    private static string BillBadge(BillItem item) =>
+        item.Status == BillStatuses.Paid ? "portal-badge-success" : item.IsOverdue ? "portal-badge-danger" : "portal-badge-warning";
+}

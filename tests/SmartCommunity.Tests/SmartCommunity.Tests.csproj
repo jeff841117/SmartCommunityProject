@@ -27,6 +27,7 @@
     <Using Include="SmartCommunity.SharedKernel.Users" />
     <!-- 各業務模組 -->
     <Using Include="SmartCommunity.Announcements" />
+    <Using Include="SmartCommunity.Billing" />
     <Using Include="SmartCommunity.Identity" />
     <Using Include="SmartCommunity.Identity.Households" />
     <Using Include="SmartCommunity.Parcels" />

@@ -37,6 +37,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SmartCommunity.SharedKernel\SmartCommunity.SharedKernel.csproj" />
     <ProjectReference Include="..\Modules\SmartCommunity.Announcements\SmartCommunity.Announcements.csproj" />
+    <ProjectReference Include="..\Modules\SmartCommunity.Billing\SmartCommunity.Billing.csproj" />
     <ProjectReference Include="..\Modules\SmartCommunity.Identity\SmartCommunity.Identity.csproj" />
     <ProjectReference Include="..\Modules\SmartCommunity.Parcels\SmartCommunity.Parcels.csproj" />
     <ProjectReference Include="..\Modules\SmartCommunity.Reservations\SmartCommunity.Reservations.csproj" />
@@ -52,6 +53,7 @@
     <Using Include="SmartCommunity.SharedKernel.Users" />
     <!-- 各業務模組 -->
     <Using Include="SmartCommunity.Announcements" />
+    <Using Include="SmartCommunity.Billing" />
     <Using Include="SmartCommunity.Identity" />
     <Using Include="SmartCommunity.Identity.Households" />
     <Using Include="SmartCommunity.Parcels" />

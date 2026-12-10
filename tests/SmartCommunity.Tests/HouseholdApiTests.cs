@@ -21,6 +21,7 @@ namespace SmartCommunity.Tests
             _factory = factory;
             Execute(@"
                 DELETE FROM Parcels;
+                DELETE FROM Bills;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;");
             CreateAccount("hh_api_manager", "manager");
@@ -162,8 +163,8 @@ namespace SmartCommunity.Tests
 
             string[]? expected = null;
             foreach (var path in new[] { "/Home/Index", "/Households/Index", "/Equipment/Index", "/Equipment/ReservationDashboard",
-                                         "/Announcements/Manage", "/Parcels/Manage", "/Home/AdminActionLogs", "/Announcements/Index",
-                                         "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine", "/Parcels/Mine" })
+                                         "/Announcements/Manage", "/Parcels/Manage", "/Bills/Manage", "/Home/AdminActionLogs", "/Announcements/Index",
+                                         "/Equipment/Reservation", "/Equipment/MyReservations", "/Households/Mine", "/Parcels/Mine", "/Bills/Mine" })
             {
                 var html = System.Net.WebUtility.HtmlDecode(await manager.GetStringAsync(path));
                 var links = System.Text.RegularExpressions.Regex.Matches(html, "class=\"portal-nav-link[^\"]*\" href=\"([^\"]+)\"")
@@ -176,8 +177,8 @@ namespace SmartCommunity.Tests
             Assert.Equal(new[]
             {
                 "/Home/Index", "/Households/Index", "/Equipment/Index", "/Equipment/ReservationDashboard", "/Announcements/Manage",
-                "/Parcels/Manage", "/Home/AdminActionLogs", "/Announcements/Index", "/Equipment/Reservation", "/Equipment/MyReservations",
-                "/Households/Mine", "/Parcels/Mine"
+                "/Parcels/Manage", "/Bills/Manage", "/Home/AdminActionLogs", "/Announcements/Index", "/Equipment/Reservation",
+                "/Equipment/MyReservations", "/Households/Mine", "/Parcels/Mine", "/Bills/Mine"
             }, expected);
         }
 
