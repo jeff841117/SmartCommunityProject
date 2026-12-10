@@ -132,6 +132,19 @@
 - 已領取的快遞不能再改成退回，API 回中文錯誤訊息。
 - 兩位管理員同時把同一件標記為已領取，只有一次成功（狀態條件更新，沿用第 1 階段的做法）。
 
+### 實作時採用的做法（2026-12-10）
+
+- 新專案 `src/Modules/SmartCommunity.Parcels`，資料表 `0008_AddParcels.sql`（`Parcels`，外鍵指向 `Households`）。狀態存數字：1 待領取、2 已領取、3 已退回。
+- 狀態只能從「待領取」改成「已領取」或「已退回」：把 `Status = 1` 寫進 UPDATE 的 WHERE，影響 0 筆時查出目前狀態，回對應的中文訊息。兩位管理員同時領取、或一位領取一位退回，都只有一個成功。
+- 領取人是文字欄位（例如「本人」「代領：王小明」），因為代領的人不一定有帳號；介面預先填好「本人」。
+- 戶別名稱不在快遞模組 JOIN 戶別資料表，而是透過新增的 `IHouseholdDirectory.GetHouseholds(ids)` 一次查出這一頁用到的戶別（包含已停用的戶，舊紀錄仍顯示戶別名稱）。登記時只能選啟用中的戶。
+- `PagedResult<T>` 從公告模組移到 SharedKernel（`SharedKernel/Api/PagedResult.cs`）；「帶時區的時間換成台灣時間」移到 `TaiwanClock.ToTaiwanTime`，公告與快遞共用。
+- 收件時間：留白代表現在，取到分鐘；可以比現在晚 5 分鐘以內（容許電腦時鐘稍快，存的時候改成現在，避免出現領取時間早於收件時間），更晚的回「收件時間不能晚於現在。」。篩選日期早於 2000 年或晚於 2100 年時當成沒填。
+- 待領取提醒：首頁（預約設備頁）最上方的 `ParcelReminderViewComponent`，以及側邊欄「我的快遞」旁的紅色數字（`_PortalSidebar.cshtml` 依 `PortalNavItem.MyParcelsKey` 查詢）。之後帳單也要顯示「未繳 N 筆」時，改成一個統一查詢件數的側邊欄 ViewComponent，避免共用版型一直加 `@inject`（審查建議）。
+- 匯出 CSV 只做一支 API `GET api/admin/parcels/export`，篩選條件與列表相同；符合的資料超過 5000 筆時回中文訊息請縮小日期範圍，不默默只匯出一部分，管理頁的「匯出 CSV」按鈕直接連過去。CSV 有 UTF-8 BOM；以 = + - @ 開頭的欄位前面加 `'`，避免 Excel 當成公式執行。
+- API：住戶用 `api/parcels/mine`、`api/parcels/mine/pending-count`，管理用 `api/admin/parcels`；操作紀錄編號 300 登記代收快遞、301 快遞已領取、302 快遞已退回。
+- 管理員多半沒有綁定戶別，所以「我的快遞」會顯示「還沒有加入任何住戶」；看全部快遞請用快遞管理頁。
+
 ## 6. 模組四：帳單（Billing）
 
 ### 範圍
@@ -177,5 +190,5 @@
 
 - [x] 模組一：住戶／房號（`0006_AddHouseholds.sql`、`Identity/Households`、`/Households/Index`、`/Households/Mine`、`/api/households`）
 - [x] 模組二：公告（`0007_AddAnnouncements.sql`、`SmartCommunity.Announcements`、`/Announcements/Index`、`/Announcements/Manage`、`/api/announcements`、`/api/admin/announcements`）
-- [ ] 模組三：快遞
+- [x] 模組三：快遞（`0008_AddParcels.sql`、`SmartCommunity.Parcels`、`/Parcels/Mine`、`/Parcels/Manage`、`/api/parcels`、`/api/admin/parcels`）
 - [ ] 模組四：帳單

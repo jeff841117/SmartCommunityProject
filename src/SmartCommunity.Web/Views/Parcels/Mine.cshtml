@@ -1,0 +1,120 @@
+@model SmartCommunity.Web.Models.MyParcelsPageViewModel
+@{
+    ViewData["Title"] = "我的快遞";
+    Layout = "";
+    var view = Model.View;
+    var result = view.Parcels;
+}
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@ViewData["Title"]</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="~/css/portal-shell.css" rel="stylesheet" asp-append-version="true">
+    <link href="~/css/parcels.css" rel="stylesheet" asp-append-version="true">
+</head>
+<body class="portal-body">
+    <div class="portal-shell">
+        <partial name="_PortalSidebar" model="@(new PortalSidebarModel("my-parcels", "會員快遞", Model.IsManager))" />
+
+        <main class="portal-main">
+            <div class="portal-topbar">
+                <div class="portal-topbar-title">
+                    <h1>我的快遞</h1>
+                    <p>管理室代收的快遞。同一戶的成員看到的是同一份清單。</p>
+                </div>
+                <div class="portal-user-panel">
+                    <span class="portal-user-badge">歡迎，@Model.CurrentUserName</span>
+                    <form method="post" asp-antiforgery="true" action="/Account/Logout" class="d-inline m-0"><button type="submit" class="portal-btn portal-btn-neutral">登出</button></form>
+                </div>
+            </div>
+
+            <div class="portal-content">
+                @if (!view.HasHousehold)
+                {
+                    <section class="portal-panel">
+                        <h2 class="portal-section-title">你的帳號還沒有加入任何住戶</h2>
+                        <p class="portal-section-subtitle mb-0">加入住戶後，管理室代收的快遞就會顯示在這裡。請聯絡管理室幫你加入住戶。</p>
+                    </section>
+                }
+                else
+                {
+                    <section class="portal-panel mb-4">
+                        <div class="parcel-summary">
+                            <div>
+                                <span class="portal-form-note">住戶</span>
+                                <strong class="parcel-summary-value">@view.HouseholdLabel</strong>
+                            </div>
+                            <div>
+                                <span class="portal-form-note">待領取</span>
+                                <strong class="parcel-summary-value @(view.PendingCount > 0 ? "text-danger" : "")">@view.PendingCount 件</strong>
+                            </div>
+                        </div>
+                        @if (view.PendingCount > 0)
+                        {
+                            <p class="portal-form-note mt-2 mb-0">請到管理室領取，領取時告知戶別即可。</p>
+                        }
+                    </section>
+
+                    @if (result.Items.Count == 0)
+                    {
+                        <section class="portal-panel">
+                            <h2 class="portal-section-title">目前沒有快遞紀錄</h2>
+                            <p class="portal-section-subtitle mb-0">管理室登記代收後會顯示在這裡。</p>
+                        </section>
+                    }
+                    else
+                    {
+                        <div class="parcel-list">
+                            @foreach (var item in result.Items)
+                            {
+                                <article class="parcel-card parcel-status-@item.Status">
+                                    <div class="parcel-card-head">
+                                        <span class="portal-badge @StatusBadge(item.Status)">@item.StatusText</span>
+                                        <span class="portal-form-note">收件 @item.ReceivedAt.ToString("yyyy/MM/dd HH:mm")</span>
+                                    </div>
+                                    <div class="parcel-card-title">@item.Carrier · @item.Description</div>
+                                    @if (!string.IsNullOrEmpty(item.TrackingNumber))
+                                    {
+                                        <div class="portal-form-note">追蹤號碼：@item.TrackingNumber</div>
+                                    }
+                                    @if (item.Status == ParcelStatuses.PickedUp)
+                                    {
+                                        <div class="portal-form-note">@item.PickedUpAt?.ToString("yyyy/MM/dd HH:mm") 由「@item.PickedUpBy」領取</div>
+                                    }
+                                    else if (item.Status == ParcelStatuses.Returned)
+                                    {
+                                        <div class="portal-form-note">@item.ReturnedAt?.ToString("yyyy/MM/dd HH:mm") 已退回：@item.ReturnReason</div>
+                                    }
+                                </article>
+                            }
+                        </div>
+
+                        @if (result.TotalPages > 1)
+                        {
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+                                <a class="portal-btn portal-btn-outline @(result.HasPreviousPage ? "" : "disabled")" asp-action="Mine" asp-route-page="@(result.Page - 1)">上一頁</a>
+                                <span class="portal-form-note">目前第 @result.Page / @result.TotalPages 頁</span>
+                                <a class="portal-btn portal-btn-outline @(result.HasNextPage ? "" : "disabled")" asp-action="Mine" asp-route-page="@(result.Page + 1)">下一頁</a>
+                            </div>
+                        }
+                    }
+                }
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
+@functions {
+    // 狀態標籤顏色：待領取用醒目的黃色，已領取綠色，已退回灰色。
+    private static string StatusBadge(int status) => status switch
+    {
+        ParcelStatuses.Pending => "portal-badge-warning",
+        ParcelStatuses.PickedUp => "portal-badge-success",
+        _ => "portal-badge-info"
+    };
+}

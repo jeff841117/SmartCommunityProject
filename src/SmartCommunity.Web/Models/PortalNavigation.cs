@@ -16,6 +16,7 @@ namespace SmartCommunity.Web.Models
             new("equipment", "設備管理", "/Equipment/Index"),
             new("reservation-dashboard", "預約與排隊總覽", "/Equipment/ReservationDashboard"),
             new("announcements-manage", "公告管理", "/Announcements/Manage"),
+            new("parcels-manage", "快遞管理", "/Parcels/Manage"),
             new("admin-action-logs", "管理者操作紀錄", "/Home/AdminActionLogs")
         ];
 
@@ -25,11 +26,16 @@ namespace SmartCommunity.Web.Models
             new("announcements", "社區公告", "/Announcements/Index"),
             new("reservation", "預約設備", "/Equipment/Reservation"),
             new("my-reservations", "我的預約", "/Equipment/MyReservations"),
-            new("my-household", "我的住戶", "/Households/Mine")
+            new("my-household", "我的住戶", "/Households/Mine"),
+            new("my-parcels", "我的快遞", "/Parcels/Mine")
         ];
     }
 
-    public sealed record PortalNavItem(string Key, string Text, string Href);
+    public sealed record PortalNavItem(string Key, string Text, string Href)
+    {
+        // 「我的快遞」旁要顯示待領取件數。之後其他項目也要顯示數字（例如未繳帳單），在 _PortalSidebar 依 Key 查詢即可。
+        public const string MyParcelsKey = "my-parcels";
+    }
 
     // 每個頁面傳給側邊欄的資料：目前在哪一頁（反白）、品牌下方的副標題、要不要顯示管理功能。
     public sealed record PortalSidebarModel(string ActiveKey, string Subtitle, bool ShowManagerSection);

@@ -32,6 +32,7 @@ namespace SmartCommunity.Tests
         {
             { "SmartCommunity.Announcements", typeof(AnnouncementService) },
             { "SmartCommunity.Identity", typeof(AccountService) },
+            { "SmartCommunity.Parcels", typeof(ParcelService) },
             { "SmartCommunity.Reservations", typeof(ReservationService) }
         };
 

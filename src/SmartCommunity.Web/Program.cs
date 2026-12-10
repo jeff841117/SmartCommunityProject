@@ -110,6 +110,7 @@ builder.Services.AddSharedKernel();                                 // 台灣時
 builder.Services.AddReservationsModule();                           // 設備、預約、排隊、背景到期檢查
 builder.Services.AddIdentityModule(builder.Configuration);          // 帳號、登入驗證、忘記密碼（含背景寄信）、住戶／房號
 builder.Services.AddAnnouncementsModule();                          // 社區公告（依住戶棟別篩選，透過 IHouseholdDirectory）
+builder.Services.AddParcelsModule();                                // 快遞代收（同一戶成員共用清單，透過 IHouseholdDirectory）
 
 // 網站自己的服務：目前登入者（從認證 Cookie 讀出，依賴 HttpContext，所以留在網站）。
 builder.Services.AddScoped<CurrentUserService>();

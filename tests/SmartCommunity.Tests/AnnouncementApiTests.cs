@@ -22,6 +22,7 @@ namespace SmartCommunity.Tests
             Execute(@"
                 DELETE FROM AnnouncementTargets;
                 DELETE FROM Announcements;
+                DELETE FROM Parcels;
                 UPDATE member SET HouseholdId = NULL, IsHouseholdHead = 0 WHERE HouseholdId IS NOT NULL;
                 DELETE FROM Households;");
             CreateAccount("ann_api_manager", "manager");

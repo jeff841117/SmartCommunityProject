@@ -30,6 +30,8 @@ namespace SmartCommunity.Tests
             typeof(EquipmentService), typeof(ReservationService), typeof(QueueService), typeof(FutureReservationPlanningService),
             // Announcements
             typeof(AnnouncementRepository), typeof(AnnouncementService),
+            // Parcels
+            typeof(ParcelRepository), typeof(ParcelService),
             // Identity
             typeof(AccountRepository), typeof(PasswordResetEmailBridge), typeof(AccountService),
             typeof(HouseholdRepository), typeof(HouseholdService), typeof(IHouseholdDirectory),

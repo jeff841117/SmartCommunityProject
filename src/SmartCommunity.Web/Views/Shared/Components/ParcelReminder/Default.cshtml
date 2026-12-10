@@ -1,0 +1,7 @@
+@model int
+@* 待領取快遞提醒：件數 + 連到「我的快遞」。 *@
+<section class="parcel-reminder mb-4" role="status" aria-label="待領取快遞">
+    <span class="parcel-reminder-badge">快遞</span>
+    <div class="parcel-reminder-text">你家有 <strong>@Model</strong> 件快遞待領取，請到管理室領取。</div>
+    <a class="parcel-reminder-link" href="/Parcels/Mine">查看</a>
+</section>

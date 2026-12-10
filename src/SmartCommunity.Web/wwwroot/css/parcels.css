@@ -1,0 +1,100 @@
+/* 我的快遞、快遞管理、首頁待領取提醒的樣式；版型與元件沿用 portal-shell.css。 */
+
+/* ── 我的快遞 ── */
+.parcel-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2rem;
+}
+
+.parcel-summary > div {
+    display: flex;
+    flex-direction: column;
+}
+
+.parcel-summary-value {
+    font-size: 1.35rem;
+}
+
+.parcel-list {
+    display: grid;
+    /* 欄寬可以縮到比內容窄：否則不折行的長文字會把整欄撐寬，手機上整頁左右溢出。 */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+}
+
+.parcel-card {
+    background: #fff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 18px;
+    padding: 1rem 1.2rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+    overflow-wrap: anywhere;
+}
+
+/* 待領取的卡片左邊加一條黃色，一眼看出還沒領。 */
+.parcel-card.parcel-status-1 {
+    border-left: 6px solid #f59e0b;
+}
+
+.parcel-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.4rem;
+}
+
+.parcel-card-title {
+    font-weight: 700;
+    font-size: 1.05rem;
+    margin-bottom: 0.2rem;
+}
+
+/* ── 快遞管理 ── */
+.parcel-table td {
+    white-space: nowrap;
+}
+
+/* 品項、處理紀錄允許折行，但限制寬度，避免很長的文字把表格撐得很寬。 */
+.parcel-table td.parcel-text-cell {
+    white-space: normal;
+    min-width: 9rem;
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+}
+
+/* ── 首頁待領取提醒 ── */
+.parcel-reminder {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 16px;
+    padding: 0.85rem 1rem;
+}
+
+.parcel-reminder-badge {
+    flex: 0 0 auto;
+    background: #d97706;
+    color: #fff;
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    font-weight: 700;
+    font-size: 0.85rem;
+}
+
+.parcel-reminder-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #78350f;
+}
+
+.parcel-reminder-link {
+    flex: 0 0 auto;
+    color: #b45309;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+}

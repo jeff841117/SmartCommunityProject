@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Parcels 模組：快遞代收（第 4 階段模組三）。
+       規則：只能參照 SharedKernel，不可以參照 Web 或其他模組（架構測試會檢查）。
+       需要「目前登入者是哪一戶」「戶別名稱」時，透過 SharedKernel 的 IHouseholdDirectory 查詢（由 Identity 模組實作）。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\SmartCommunity.SharedKernel\SmartCommunity.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="SmartCommunity.SharedKernel.Api" />
+    <Using Include="SmartCommunity.SharedKernel.Audit" />
+    <Using Include="SmartCommunity.SharedKernel.Data" />
+    <Using Include="SmartCommunity.SharedKernel.Households" />
+    <Using Include="SmartCommunity.SharedKernel.Time" />
+    <Using Include="SmartCommunity.SharedKernel.Users" />
+  </ItemGroup>
+
+</Project>
