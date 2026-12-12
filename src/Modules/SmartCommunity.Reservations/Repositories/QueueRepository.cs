@@ -2,6 +2,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Data;
 
 namespace SmartCommunity.Reservations
 {
@@ -12,6 +13,13 @@ namespace SmartCommunity.Reservations
     // - 查詢結果依「欄位名稱 = 屬性名稱」自動轉成物件；可為 NULL 的欄位在 SQL 裡用 ISNULL 給預設值（見 WaitingQueueColumns）。
     // - 補位流程的多個步驟共用同一條已開啟的連線（connection.Open() 之後傳進各個小方法），Dapper 會直接沿用不會關掉它。
     // - 參數一律用匿名物件傳入，不再手動 AddWithValue。
+    //
+    // 交易保護（第二批修正）：
+    // - 補位一位、取消排隊、管理者取消排隊都要連續寫好幾張表，每一組寫入包在一個 SQL 交易裡，
+    //   中途失敗就整組還原，不會留下「已經在用卻還在排隊」「排隊紀錄刪了、預約還是排隊中」這種半套資料。
+    // - 交易進行中，同一條連線上的每個指令都要帶 transaction 參數（SqlClient 的規定），所以小方法都多一個 transaction 參數。
+    // - 通知畫面（EquipmentStateNotifier）會開另一條連線讀資料，一定要等交易提交之後才呼叫；
+    //   提交前呼叫會被自己交易持有的鎖卡住。
     public class QueueRepository
     {
         // 排隊清單的欄位與排序（補位、畫面都用這個順序）：
@@ -64,6 +72,7 @@ namespace SmartCommunity.Reservations
 
         public void ProcessEquipmentQueue(byte equipmentId)
         {
+            int? currentQueueId = null; // 正在補位的排隊紀錄，失敗時寫進 log
             try
             {
                 // 只結束「這一台」的過期預約。
@@ -101,45 +110,60 @@ namespace SmartCommunity.Reservations
                 {
                     var nextInQueue = waitingList[0];
                     var promoted = false;
+                    currentQueueId = nextInQueue.Id;
 
-                    // 補位前先再確認一次，避免排隊者其實已經有相同設備的使用中預約。
-                    if (!HasActiveReservationForSameEquipment(connection, equipmentId, nextInQueue.UserId))
+                    // 補一位的所有寫入（轉成使用中、標記已轉換、移除排隊、重算順位）放在同一個交易：
+                    // 任何一步失敗都整組還原，例外往外丟到下面的 catch 記錄錯誤，這一輪補位停止，
+                    // 排隊紀錄還在，下一次觸發補位（或背景服務每分鐘的保底）會再試。
+                    // 遇到死結（錯誤 1205）時整組已還原，從頭再補這一位（見 RepositorySqlHelper.WithDeadlockRetry）。
+                    RepositorySqlHelper.WithDeadlockRetry(() =>
                     {
-                        var taiwanTime = _clock.Now;
-
-                        if (nextInQueue.ReservationId.HasValue && nextInQueue.ReservationId.Value > 0)
+                        promoted = false;
+                        using (var transaction = connection.BeginTransaction())
                         {
-                            // 原本那筆預約如果已被取消，更新會影響 0 筆：這時不算補位成功，名額留給下一位。
-                            promoted = PromoteQueuedReservationToInProgress(connection, nextInQueue.ReservationId.Value, taiwanTime);
-                        }
-                        else
-                        {
-                            var reservation = new Reservation
+                            // 補位前先再確認一次，避免排隊者其實已經有相同設備的使用中預約。
+                            if (!HasActiveReservationForSameEquipment(connection, transaction, equipmentId, nextInQueue.UserId))
                             {
-                                EquipmentId = equipmentId,
-                                UserId = nextInQueue.UserId,
-                                StartTime = taiwanTime,
-                                ReservationTime = taiwanTime,
-                                Status = ReservationStatus.InProgress
-                            };
+                                var taiwanTime = _clock.Now;
 
-                            InsertReservation(connection, reservation);
-                            promoted = true;
-                        }
+                                if (nextInQueue.ReservationId.HasValue && nextInQueue.ReservationId.Value > 0)
+                                {
+                                    // 原本那筆預約如果已被取消，更新會影響 0 筆：這時不算補位成功，名額留給下一位。
+                                    promoted = PromoteQueuedReservationToInProgress(connection, transaction, nextInQueue.ReservationId.Value, taiwanTime);
+                                }
+                                else
+                                {
+                                    var reservation = new Reservation
+                                    {
+                                        EquipmentId = equipmentId,
+                                        UserId = nextInQueue.UserId,
+                                        StartTime = taiwanTime,
+                                        ReservationTime = taiwanTime,
+                                        Status = ReservationStatus.InProgress
+                                    };
 
-                        if (promoted)
-                        {
-                            availableSlots--;
+                                    RepositorySqlHelper.InsertReservation(connection, reservation, transaction);
+                                    promoted = true;
+                                }
+                            }
+
+                            MarkQueueEntryConverted(connection, transaction, nextInQueue.Id);
+                            RemoveFromQueue(connection, transaction, nextInQueue.Id);
+                            RecalculateQueuePositions(connection, transaction, equipmentId);
+                            transaction.Commit();
                         }
+                        return true;
+                    });
+
+                    if (promoted)
+                    {
+                        availableSlots--;
                     }
 
-                    MarkQueueEntryConverted(connection, nextInQueue.Id);
-                    RemoveFromQueue(connection, nextInQueue.Id);
-                    RecalculateQueuePositions(connection, equipmentId);
                     waitingList = GetWaitingQueue(connection, equipmentId);
 
                     // 新手可以把這裡想成「同步畫面狀態」：
-                    // 先把資料庫補位完成，再通知觀察者更新目前人數與排隊資訊。
+                    // 交易提交、資料庫補位完成之後，才通知觀察者更新目前人數與排隊資訊。
                     _equipmentStateNotifier.Notify(equipmentId);
 
                     if (promoted)
@@ -155,7 +179,9 @@ namespace SmartCommunity.Reservations
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "處理設備 {EquipmentId} 排隊時發生錯誤", equipmentId);
+                // 補位交易失敗會整組還原，排隊紀錄還在，下一輪會再試同一位。
+                // 若同一筆排隊紀錄一直失敗（例如資料有問題），會擋住後面的人：看 log 裡的 QueueId，由管理員從後台取消這筆排隊。
+                _logger.LogError(ex, "處理設備 {EquipmentId} 排隊時發生錯誤（排隊紀錄 {QueueId}）", equipmentId, currentQueueId);
             }
         }
 
@@ -211,35 +237,52 @@ namespace SmartCommunity.Reservations
             // 後面的 DELETE 帶著 Id 條件，若等鎖期間已被補位移除，會影響 0 筆並回傳 false。
             using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId.Value);
 
-            var rowsAffected = connection.Execute(
-                "DELETE FROM WaitingQueue WHERE Id = @Id AND UserId = @UserId",
-                new { Id = queueId, UserId = userKey });
-            if (rowsAffected <= 0)
+            // 刪排隊、取消原預約、重算順位放在同一個交易：中途失敗整組還原，例外往上丟（畫面會顯示系統錯誤），
+            // 不會出現「排隊紀錄刪了、原預約卻還是排隊中」。
+            // 遇到死結（錯誤 1205）時整組已還原，從頭再做一次（見 RepositorySqlHelper.WithDeadlockRetry）。
+            var cancelled = RepositorySqlHelper.WithDeadlockRetry(() =>
+            {
+                using (var transaction = connection.BeginTransaction())
+                {
+                    var rowsAffected = connection.Execute(
+                        "DELETE FROM WaitingQueue WHERE Id = @Id AND UserId = @UserId",
+                        new { Id = queueId, UserId = userKey },
+                        transaction);
+                    if (rowsAffected <= 0)
+                    {
+                        return false; // 沒有寫入任何東西，交易直接結束（Dispose 時還原）
+                    }
+
+                    // 如果這筆排隊其實是由未來預約轉進來，
+                    // 使用者取消排隊時，也要同步把原本的 Reservation 改成取消。
+                    if (reservationId.HasValue)
+                    {
+                        connection.Execute(@"
+                            UPDATE Reservations
+                            SET Status = @Status,
+                                CancelledAt = @CancelledAt
+                            WHERE Id = @Id",
+                            new
+                            {
+                                Status = (int)ReservationStatus.Cancelled,
+                                CancelledAt = _clock.Now,
+                                Id = reservationId.Value
+                            },
+                            transaction);
+                    }
+
+                    // 新手可以把這裡想成：有人離隊後，後面的人順位要往前補。
+                    RecalculateQueuePositions(connection, transaction, equipmentId.Value);
+                    transaction.Commit();
+                }
+                return true;
+            });
+            if (!cancelled)
             {
                 return false;
             }
 
-            // 如果這筆排隊其實是由未來預約轉進來，
-            // 使用者取消排隊時，也要同步把原本的 Reservation 改成取消。
-            if (reservationId.HasValue)
-            {
-                connection.Execute(@"
-                    UPDATE Reservations
-                    SET Status = @Status,
-                        CancelledAt = @CancelledAt
-                    WHERE Id = @Id",
-                    new
-                    {
-                        Status = (int)ReservationStatus.Cancelled,
-                        CancelledAt = _clock.Now,
-                        Id = reservationId.Value
-                    });
-            }
-
-            // 新手可以把這裡想成：有人離隊後，後面的人順位要往前補。
-            RecalculateQueuePositions(connection, equipmentId.Value);
-
-            // 排序更新完後，再檢查這個設備是否有人可以立即補上。
+            // 交易提交後，再檢查這個設備是否有人可以立即補上（補位裡會通知畫面）。
             ProcessEquipmentQueue(equipmentId.Value);
             return true;
         }
@@ -296,49 +339,67 @@ namespace SmartCommunity.Reservations
             // 管理者取消排隊同樣要和補位共用設備鎖，理由同 CancelQueue。
             using var equipmentLock = EquipmentLock.Acquire(_dbManager, equipmentId.Value);
 
-            var rowsAffected = connection.Execute("DELETE FROM WaitingQueue WHERE Id = @Id", new { Id = queueId });
-            if (rowsAffected <= 0)
+            // 和 CancelQueue 一樣，三個寫入放在同一個交易。
+            // 遇到死結（錯誤 1205）時整組已還原，從頭再做一次（見 RepositorySqlHelper.WithDeadlockRetry）。
+            var cancelled = RepositorySqlHelper.WithDeadlockRetry(() =>
+            {
+                using (var transaction = connection.BeginTransaction())
+                {
+                    var rowsAffected = connection.Execute("DELETE FROM WaitingQueue WHERE Id = @Id", new { Id = queueId }, transaction);
+                    if (rowsAffected <= 0)
+                    {
+                        return false;
+                    }
+
+                    if (reservationId.HasValue)
+                    {
+                        connection.Execute(@"
+                            UPDATE Reservations
+                            SET Status = @Status,
+                                CancelledAt = @CancelledAt,
+                                CancelReason = @CancelReason,
+                                CancelledByUserId = @CancelledByUserId
+                            WHERE Id = @Id",
+                            new
+                            {
+                                Status = (int)ReservationStatus.Cancelled,
+                                CancelledAt = _clock.Now,
+                                CancelReason = "管理者於後台取消排隊中的預約",
+                                CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
+                                Id = reservationId.Value
+                            },
+                            transaction);
+                    }
+
+                    RecalculateQueuePositions(connection, transaction, equipmentId.Value);
+                    transaction.Commit();
+                }
+                return true;
+            });
+            if (!cancelled)
             {
                 return false;
             }
 
-            if (reservationId.HasValue)
-            {
-                connection.Execute(@"
-                    UPDATE Reservations
-                    SET Status = @Status,
-                        CancelledAt = @CancelledAt,
-                        CancelReason = @CancelReason,
-                        CancelledByUserId = @CancelledByUserId
-                    WHERE Id = @Id",
-                    new
-                    {
-                        Status = (int)ReservationStatus.Cancelled,
-                        CancelledAt = _clock.Now,
-                        CancelReason = "管理者於後台取消排隊中的預約",
-                        CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
-                        Id = reservationId.Value
-                    });
-            }
-
-            RecalculateQueuePositions(connection, equipmentId.Value);
             ProcessEquipmentQueue(equipmentId.Value);
             return true;
         }
 
         // 重算排隊順位的做法：
         // 先依加入時間抓出所有 Id，再按照順序更新成 1,2,3...
-        private static void RecalculateQueuePositions(SqlConnection connection, byte equipmentId)
+        private static void RecalculateQueuePositions(SqlConnection connection, IDbTransaction transaction, byte equipmentId)
         {
             var queueIds = connection.Query<int>(
-                "SELECT Id FROM WaitingQueue WHERE EquipmentId = @EquipmentId ORDER BY COALESCE(QueuePosition, Position), QueueTime",
-                new { EquipmentId = equipmentId }).ToList();
+                $"SELECT Id FROM WaitingQueue {RepositorySqlHelper.WaitingQueueByEquipmentHint} WHERE EquipmentId = @EquipmentId ORDER BY COALESCE(QueuePosition, Position), QueueTime",
+                new { EquipmentId = equipmentId },
+                transaction).ToList();
 
             for (var i = 0; i < queueIds.Count; i++)
             {
                 connection.Execute(
                     "UPDATE WaitingQueue SET Position = @Position, QueuePosition = @Position WHERE Id = @Id",
-                    new { Position = i + 1, Id = queueIds[i] });
+                    new { Position = i + 1, Id = queueIds[i] },
+                    transaction);
             }
         }
 
@@ -359,26 +420,22 @@ namespace SmartCommunity.Reservations
             return connection.Query<WaitingQueue>(WaitingQueueSelectSql, new { EquipmentId = equipmentId }).ToList();
         }
 
-        private bool HasActiveReservationForSameEquipment(SqlConnection connection, byte equipmentId, string userKey)
+        private static bool HasActiveReservationForSameEquipment(SqlConnection connection, IDbTransaction transaction, byte equipmentId, string userKey)
         {
-            return connection.ExecuteScalar<int>(@"
+            return connection.ExecuteScalar<int>($@"
                 SELECT COUNT(*)
-                FROM Reservations
+                FROM Reservations {RepositorySqlHelper.ReservationsByEquipmentHint}
                 WHERE EquipmentId = @EquipmentId
                   AND UserId = @UserId
                   AND Status = @Status",
-                new { EquipmentId = equipmentId, UserId = userKey, Status = (int)ReservationStatus.InProgress }) > 0;
-        }
-
-        private void InsertReservation(SqlConnection connection, Reservation reservation)
-        {
-            RepositorySqlHelper.InsertReservation(connection, reservation);
+                new { EquipmentId = equipmentId, UserId = userKey, Status = (int)ReservationStatus.InProgress },
+                transaction) > 0;
         }
 
         // 預約到點轉排隊後，輪到這筆資料時不要新增新預約，
         // 而是把原本那筆 Reservation 接續改成使用中。
         // 只有「仍在排隊中（Waiting）」的預約才轉成使用中；回傳是否真的有更新。
-        private static bool PromoteQueuedReservationToInProgress(SqlConnection connection, int reservationId, DateTime taiwanTime)
+        private static bool PromoteQueuedReservationToInProgress(SqlConnection connection, IDbTransaction transaction, int reservationId, DateTime taiwanTime)
         {
             return connection.Execute(@"
                 UPDATE Reservations
@@ -392,22 +449,24 @@ namespace SmartCommunity.Reservations
                     StartTime = taiwanTime,
                     Id = reservationId,
                     WaitingStatus = (int)ReservationStatus.Waiting
-                }) > 0;
+                },
+                transaction) > 0;
         }
 
-        private void MarkQueueEntryConverted(SqlConnection connection, int queueId)
+        private void MarkQueueEntryConverted(SqlConnection connection, IDbTransaction transaction, int queueId)
         {
             connection.Execute(@"
                 UPDATE WaitingQueue
                 SET QueueStatus = 2,
                     ConvertedToInProgressAt = @ConvertedAt
                 WHERE Id = @Id",
-                new { ConvertedAt = _clock.Now, Id = queueId });
+                new { ConvertedAt = _clock.Now, Id = queueId },
+                transaction);
         }
 
-        private static void RemoveFromQueue(SqlConnection connection, int queueId)
+        private static void RemoveFromQueue(SqlConnection connection, IDbTransaction transaction, int queueId)
         {
-            connection.Execute("DELETE FROM WaitingQueue WHERE Id = @Id", new { Id = queueId });
+            connection.Execute("DELETE FROM WaitingQueue WHERE Id = @Id", new { Id = queueId }, transaction);
         }
 
         // 被補位成功的通知目前先保留成主控台輸出，

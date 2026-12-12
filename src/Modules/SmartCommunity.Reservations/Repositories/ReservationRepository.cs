@@ -2,6 +2,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Data;
 
 namespace SmartCommunity.Reservations
 {
@@ -355,18 +356,16 @@ namespace SmartCommunity.Reservations
 
             var currentStatus = (ReservationStatus)statusValue.Value;
 
-            // 哪些狀態可以取消：
-            // - 已預約、預約但預估要排隊：可以取消（還沒開始用）。
-            // - 使用中：可以取消，取消後空出名額要補位。
-            // - 排隊中（預約到點轉排隊）：改走取消排隊流程，排隊紀錄、順位、原預約一起處理，不會留下孤兒排隊紀錄。
+            // 哪些狀態可以取消，統一照 ReservationStatusRules（那裡有完整的狀態流轉表）：
+            // - 已預約、預約但預估要排隊、使用中：直接改成已取消；
+            // - 排隊中（預約到點轉排隊）：改走取消排隊流程，排隊紀錄、順位、原預約一起處理；
             // - 已完成、已取消：不能再取消，否則歷史紀錄會被改掉。
-            // 之後若新增狀態，在這裡決定它能不能取消。
-            if (currentStatus == ReservationStatus.Waiting)
+            if (ReservationStatusRules.CancelGoesThroughQueue(currentStatus))
             {
                 return _queueProcessingCoordinator.CancelQueueOfReservation(reservationId, userKey);
             }
 
-            if (currentStatus is not (ReservationStatus.Scheduled or ReservationStatus.ScheduledQueueExpected or ReservationStatus.InProgress))
+            if (!ReservationStatusRules.CanCancelDirectly(currentStatus))
             {
                 return false;
             }
@@ -1094,13 +1093,17 @@ namespace SmartCommunity.Reservations
 
         // 這個版本是給第二階段「預約到點轉排隊」使用。
         // 會同時把 ReservationId / QueueType 寫進去，讓之後排到時能回頭更新同一筆預約。
-        private int AddToWaitingQueue(SqlConnection connection, byte equipmentId, string userKey, int? reservationId, int queueType)
+        // transaction：預約到點轉排隊時，和「改成排隊中」放在同一個交易（見 ProcessDueScheduledReservations）。
+        private int AddToWaitingQueue(SqlConnection connection, byte equipmentId, string userKey, int? reservationId, int queueType,
+            IDbTransaction? transaction = null)
         {
             var queueTime = _clock.Now;
 
+            // 索引提示：在交易裡只碰自己這台設備的排隊資料，避免和別台設備的交易死結（見 RepositorySqlHelper）。
             var queueCount = connection.ExecuteScalar<int>(
-                "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
-                new { EquipmentId = equipmentId });
+                $"SELECT COUNT(*) FROM WaitingQueue {RepositorySqlHelper.WaitingQueueByEquipmentHint} WHERE EquipmentId = @EquipmentId",
+                new { EquipmentId = equipmentId },
+                transaction);
             var position = queueCount + 1;
 
             connection.Execute(@"
@@ -1142,7 +1145,8 @@ namespace SmartCommunity.Reservations
                     QueuedAt = queueTime,
                     QueuePosition = position,
                     ExpectedAvailableTime = (DateTime?)null
-                });
+                },
+                transaction);
 
             return position;
         }
@@ -1474,13 +1478,36 @@ namespace SmartCommunity.Reservations
 
                 // 先改狀態、成功了才加入排隊：
                 // 如果這筆預約剛好被取消，狀態更新會影響 0 筆，就不會留下孤兒排隊紀錄。
-                if (!MarkScheduledReservationAsWaiting(connection, reservation.Id))
+                // 兩個寫入放在同一個交易：加入排隊失敗時，狀態一起還原成已預約，
+                // 不會變成「排隊中卻沒有排隊紀錄」（那樣永遠不會被補位）；下一輪背景服務會再試這一筆。
+                try
                 {
+                    // 遇到死結（錯誤 1205）時整組已還原，從頭再做一次（見 RepositorySqlHelper.WithDeadlockRetry）。
+                    var queued = RepositorySqlHelper.WithDeadlockRetry(() =>
+                    {
+                        using var transaction = connection.BeginTransaction();
+                        if (!MarkScheduledReservationAsWaiting(connection, transaction, reservation.Id))
+                        {
+                            return false; // 沒有寫入，Dispose 時結束交易
+                        }
+
+                        AddToWaitingQueue(connection, reservation.EquipmentId, reservation.UserId, reservation.Id, 2, transaction);
+                        transaction.Commit();
+                        return true;
+                    });
+                    if (!queued)
+                    {
+                        continue;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // 一筆失敗不影響其他預約的到點流轉。
+                    _logger.LogError(ex, "預約 {ReservationId} 到點轉排隊時發生錯誤，已還原，下一輪再試", reservation.Id);
                     continue;
                 }
 
-                AddToWaitingQueue(connection, reservation.EquipmentId, reservation.UserId, reservation.Id, 2);
-
+                // 交易提交後才補位與通知畫面（補位會開別的連線讀資料）。
                 // 併入排隊後立刻嘗試跑一次補位，
                 // 這樣若前面隊列其實已可前進，就不用等下一輪背景服務。
                 _queueProcessingCoordinator.ProcessEquipmentQueue(reservation.EquipmentId);
@@ -1545,7 +1572,7 @@ namespace SmartCommunity.Reservations
         }
 
         // 只有「仍是未來預約狀態」的紀錄才轉成排隊中；回傳是否真的有更新。
-        private static bool MarkScheduledReservationAsWaiting(SqlConnection connection, int reservationId)
+        private static bool MarkScheduledReservationAsWaiting(SqlConnection connection, IDbTransaction transaction, int reservationId)
         {
             return connection.Execute(@"
                 UPDATE Reservations
@@ -1558,7 +1585,8 @@ namespace SmartCommunity.Reservations
                     Id = reservationId,
                     ScheduledStatus = (int)ReservationStatus.Scheduled,
                     ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected
-                }) > 0;
+                },
+                transaction) > 0;
         }
 
         private class DueScheduledReservationInfo
