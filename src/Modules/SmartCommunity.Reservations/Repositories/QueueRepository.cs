@@ -23,7 +23,7 @@ namespace SmartCommunity.Reservations
     public class QueueRepository
     {
         // 排隊清單的欄位與排序（補位、畫面都用這個順序）：
-        // 先看順位（新欄位 QueuePosition，舊資料沒有就用 Position），同順位再依加入時間。
+        // 先看順位（新欄位 QueuePosition，舊資料沒有就用 Position），同順位再依加入時間，最後依 Id（和重算順位完全相同）。
         // QueueType / QueueStatus 是後來加的欄位，舊資料是 NULL，一律視為 1（一般排隊 / 排隊中）。
         private const string WaitingQueueSelectSql = @"
             SELECT
@@ -37,7 +37,7 @@ namespace SmartCommunity.Reservations
                 ISNULL(QueueStatus, 1) AS QueueStatus
             FROM WaitingQueue
             WHERE EquipmentId = @EquipmentId
-            ORDER BY COALESCE(QueuePosition, Position), QueueTime";
+            ORDER BY COALESCE(QueuePosition, Position), QueueTime, Id";
 
         private readonly DBmanager _dbManager;
         private readonly EquipmentStateNotifier _equipmentStateNotifier;
@@ -105,7 +105,10 @@ namespace SmartCommunity.Reservations
                     ? RepositorySqlHelper.GetAvailableSlotsNow(connection, equipment, now)
                     : 0;
                 var waitingList = GetWaitingQueue(connection, equipmentId);
+                var changed = false; // 這一輪有沒有處理任何排隊者（有才通知畫面）
 
+                // 效能：拿著設備鎖時，其他請求不能改這台設備的排隊（加入、取消、補位都要同一把鎖），
+                // 所以補完一位後直接從記憶體清單拿掉第一位就好，不用每次重查資料庫。
                 while (availableSlots > 0 && waitingList.Count > 0)
                 {
                     var nextInQueue = waitingList[0];
@@ -158,18 +161,19 @@ namespace SmartCommunity.Reservations
                     if (promoted)
                     {
                         availableSlots--;
-                    }
-
-                    waitingList = GetWaitingQueue(connection, equipmentId);
-
-                    // 新手可以把這裡想成「同步畫面狀態」：
-                    // 交易提交、資料庫補位完成之後，才通知觀察者更新目前人數與排隊資訊。
-                    _equipmentStateNotifier.Notify(equipmentId);
-
-                    if (promoted)
-                    {
                         NotifyUserPromotedFromQueue(nextInQueue.UserId, equipment.equipmentName);
                     }
+
+                    waitingList.RemoveAt(0);
+                    changed = true;
+                }
+
+                // 新手可以把這裡想成「同步畫面狀態」：
+                // 整台設備補位完成（每一位的交易都已提交）之後，通知觀察者一次就好，
+                // 不用每補一位就重查一次人數與排隊清單。
+                if (changed)
+                {
+                    _equipmentStateNotifier.Notify(equipmentId);
                 }
             }
             catch (EquipmentBusyException)
@@ -385,22 +389,27 @@ namespace SmartCommunity.Reservations
             return true;
         }
 
-        // 重算排隊順位的做法：
-        // 先依加入時間抓出所有 Id，再按照順序更新成 1,2,3...
+        // 重算排隊順位：依目前順位（舊資料沒有 QueuePosition 就用 Position）、再依加入時間，重新編成 1、2、3…
+        //
+        // 效能：以前先查出所有 Id，再一筆一筆 UPDATE（排 N 人就送 N + 1 個指令，每補一位都要重做一次）；
+        // 現在用 ROW_NUMBER() 算出新順位，一個 UPDATE 改完，而且只改順位真的有變的資料列。
+        // 排序規則和排隊清單（WaitingQueueSelectSql）相同；最後加 Id，同時間加入的人順序也固定。
+        // 索引提示的原因見 RepositorySqlHelper.WaitingQueueByEquipmentHint（避免跨設備死結）。
         private static void RecalculateQueuePositions(SqlConnection connection, IDbTransaction transaction, byte equipmentId)
         {
-            var queueIds = connection.Query<int>(
-                $"SELECT Id FROM WaitingQueue {RepositorySqlHelper.WaitingQueueByEquipmentHint} WHERE EquipmentId = @EquipmentId ORDER BY COALESCE(QueuePosition, Position), QueueTime",
+            connection.Execute($@"
+                WITH Ordered AS (
+                    SELECT Position,
+                           QueuePosition,
+                           ROW_NUMBER() OVER (ORDER BY COALESCE(QueuePosition, Position), QueueTime, Id) AS NewPosition
+                    FROM WaitingQueue {RepositorySqlHelper.WaitingQueueByEquipmentHint}
+                    WHERE EquipmentId = @EquipmentId
+                )
+                UPDATE Ordered
+                SET Position = NewPosition, QueuePosition = NewPosition
+                WHERE Position <> NewPosition OR QueuePosition IS NULL OR QueuePosition <> NewPosition;",
                 new { EquipmentId = equipmentId },
-                transaction).ToList();
-
-            for (var i = 0; i < queueIds.Count; i++)
-            {
-                connection.Execute(
-                    "UPDATE WaitingQueue SET Position = @Position, QueuePosition = @Position WHERE Id = @Id",
-                    new { Position = i + 1, Id = queueIds[i] },
-                    transaction);
-            }
+                transaction);
         }
 
         // 這個方法只抓設備主鍵，給批次處理所有設備排隊時使用。
@@ -485,56 +494,11 @@ namespace SmartCommunity.Reservations
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            var expiredReservations = GetExpiredReservations(connection, equipmentId);
-            if (!expiredReservations.Any())
+            // 一個 UPDATE 結束過期預約（見 RepositorySqlHelper.CompleteExpiredReservations），每台設備只通知畫面一次。
+            foreach (var endedEquipmentId in RepositorySqlHelper.CompleteExpiredReservations(connection, equipmentId, _clock.Now))
             {
-                return;
+                _equipmentStateNotifier.Notify(endedEquipmentId);
             }
-
-            foreach (var reservation in expiredReservations)
-            {
-                // 只把「仍是使用中」的紀錄改成已完成，避免覆蓋使用者剛取消或已結束的紀錄。
-                var updated = connection.Execute(@"
-                    UPDATE Reservations
-                    SET Status = @CompletedStatus, EndTime = @EndTime
-                    WHERE Id = @Id AND Status = @InProgressStatus",
-                    new
-                    {
-                        CompletedStatus = (int)ReservationStatus.Completed,
-                        InProgressStatus = (int)ReservationStatus.InProgress,
-                        EndTime = _clock.Now,
-                        reservation.Id
-                    });
-                if (updated == 0)
-                {
-                    continue;
-                }
-
-                _equipmentStateNotifier.Notify(reservation.EquipmentId);
-            }
-        }
-
-        private List<ExpiredQueueReservationInfo> GetExpiredReservations(SqlConnection connection, byte? equipmentId)
-        {
-            return connection.Query<ExpiredQueueReservationInfo>(@"
-                SELECT r.Id, r.EquipmentId
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
-                WHERE r.Status = @Status
-                  AND (@EquipmentId IS NULL OR r.EquipmentId = @EquipmentId)
-                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime",
-                new
-                {
-                    Status = (int)ReservationStatus.InProgress,
-                    EquipmentId = equipmentId, // null 會送出資料庫的 NULL，代表全部設備
-                    CurrentTime = _clock.Now
-                }).ToList();
-        }
-
-        private class ExpiredQueueReservationInfo
-        {
-            public int Id { get; set; }
-            public byte EquipmentId { get; set; }
         }
 
         // 取消排隊前先查出這筆排隊屬於哪台設備、是否由預約轉入（Dapper 依欄位名稱填入）。

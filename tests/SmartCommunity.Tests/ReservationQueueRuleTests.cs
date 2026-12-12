@@ -238,6 +238,83 @@ namespace SmartCommunity.Tests
         }
 
         [Fact]
+        public void 同一台設備大量同時到期_一輪就補滿而且剩下的順位連續()
+        {
+            // 第三批（效能）改成「先一次結束所有過期預約，再每台設備補位一次」、順位用一個 UPDATE 重算：
+            // 結果要和以前一筆一筆處理完全相同。30 人設備、30 筆過期、60 人排隊 → 補上前 30 位，剩下 30 位順位是 1～30。
+            var equipmentId = TestDatabase.ResetAndCreateEquipment(maxUsers: 30, availableMinutes: 60);
+            var (reservations, _) = TestDatabase.CreateRepositories();
+            var twoHoursAgo = TaiwanNow.AddHours(-2);
+            for (var i = 1; i <= 30; i++)
+            {
+                InsertReservation(equipmentId, $"qr_old{i}", ReservationStatus.InProgress, twoHoursAgo);
+            }
+            for (var i = 1; i <= 60; i++)
+            {
+                InsertQueue(equipmentId, $"qr_q{i}", i);
+            }
+
+            reservations.AutoCompleteExpiredReservations();
+
+            Assert.Equal(30, TestDatabase.Scalar("SELECT COUNT(*) FROM Reservations WHERE EquipmentId = @EquipmentId AND Status = 1", equipmentId));
+            Assert.Equal(30, TestDatabase.Scalar("SELECT COUNT(*) FROM Reservations WHERE EquipmentId = @EquipmentId AND Status = 2", equipmentId));
+            // 補上的是排最前面的 30 位。
+            Assert.Equal(30, TestDatabase.Scalar(
+                "SELECT COUNT(*) FROM Reservations WHERE EquipmentId = @EquipmentId AND Status = 1 AND UserId IN (" +
+                string.Join(",", Enumerable.Range(1, 30).Select(i => $"'qr_q{i}'")) + ")", equipmentId));
+            // 剩下 30 位：順位 1～30 連續，而且照原本的先後（qr_q31 變第 1 位）。
+            Assert.Equal(30, QueueCount(equipmentId));
+            Assert.Equal(30, TestDatabase.Scalar("SELECT COUNT(DISTINCT Position) FROM WaitingQueue WHERE EquipmentId = @EquipmentId AND Position BETWEEN 1 AND 30 AND QueuePosition = Position", equipmentId));
+            Assert.Equal(1, TestDatabase.Scalar("SELECT Position FROM WaitingQueue WHERE EquipmentId = @EquipmentId AND UserId = 'qr_q31'", equipmentId));
+            Assert.Equal(30, TestDatabase.Scalar("SELECT Position FROM WaitingQueue WHERE EquipmentId = @EquipmentId AND UserId = 'qr_q60'", equipmentId));
+        }
+
+        [Fact]
+        public void 查詢我的使用中預約_不會改資料_也不顯示使用時間已到的預約()
+        {
+            // 查詢不再順便跑過期處理（交給背景服務）；時間已到、還沒被背景服務結束的預約，清單直接不顯示。
+            var equipmentId = TestDatabase.ResetAndCreateEquipment(maxUsers: 2, availableMinutes: 60);
+            var (reservations, _) = TestDatabase.CreateRepositories();
+            var expired = InsertReservation(equipmentId, "qr_me", ReservationStatus.InProgress, TaiwanNow.AddHours(-2));
+            var running = InsertReservation(equipmentId, "qr_me", ReservationStatus.InProgress, TaiwanNow.AddMinutes(-10));
+            InsertQueue(equipmentId, "qr_wait", 1);
+
+            var mine = reservations.GetActiveReservations("qr_me");
+
+            Assert.Equal(new[] { running }, mine.Select(r => r.Id));
+            // 時間已到的那筆先出現在歷史、顯示成已完成，兩邊都找得到，不會短暫消失。
+            var history = reservations.GetHistoryReservations("qr_me");
+            var shown = Assert.Single(history);
+            Assert.Equal(expired, shown.Id);
+            Assert.Equal((int)ReservationStatus.Completed, shown.Status);
+            Assert.NotNull(shown.EndTime);
+            // 沒有寫入：過期的那筆還是使用中、排隊的人沒有被補上（由背景服務處理）。
+            Assert.Equal((int)ReservationStatus.InProgress, StatusOf(expired));
+            Assert.Equal(1, QueueCount(equipmentId));
+        }
+
+        [Fact]
+        public void 立即預約_有空位但已經有人排隊時_要排在後面不能插隊()
+        {
+            // 模擬「有人剛結束使用、補位還沒做完」的空檔：設備是空的，但 B 還在排隊。
+            // 這時 C 立即預約不可以直接開始，要排在 B 後面；補位接著會先補 B。
+            var equipmentId = TestDatabase.ResetAndCreateEquipment(maxUsers: 1, availableMinutes: 60);
+            var (reservations, queues) = TestDatabase.CreateRepositories();
+            InsertQueue(equipmentId, "qr_b", 1);
+
+            var result = reservations.CreateReservation(equipmentId, "qr_c");
+
+            Assert.True(result.Success);
+            Assert.Equal("目前已有其他人在排隊，已依順序加入排隊", result.Message);
+            Assert.Equal(2, result.WaitingPosition);
+            Assert.Equal(0, InProgressCountOf(equipmentId, "qr_c"));
+
+            queues.ProcessEquipmentQueue(equipmentId);
+            Assert.Equal(1, InProgressCountOf(equipmentId, "qr_b"));
+            Assert.Equal(0, InProgressCountOf(equipmentId, "qr_c"));
+        }
+
+        [Fact]
         public void 預估等待時間_多人設備依最早空出的名額計算()
         {
             // 2 人設備、60 分鐘：兩位分別在 50 與 10 分鐘前開始。

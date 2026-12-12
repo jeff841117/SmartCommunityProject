@@ -116,6 +116,37 @@ namespace SmartCommunity.Reservations
         }
 
         // transaction：在多步驟寫入的交易裡呼叫時傳進來（例如補位），單獨寫入時不用給。
+        // 把「使用時間已過、還停在使用中」的預約一次改成已完成，回傳真的有結束預約的設備編號（不重複）。
+        //
+        // 為什麼用一個 UPDATE：以前先查出清單、再一筆一筆更新，每筆還各通知一次畫面；
+        // 現在一個指令做完，條件裡的「Status = 使用中」保證不會把剛被取消或結束的紀錄改回已完成。
+        // OUTPUT INTO 暫存表：資料表有觸發器時，OUTPUT 不能直接回傳給程式，先放進暫存表再查出來。
+        // equipmentId 為 null 代表全部設備（背景服務），有值只處理這一台（補位前）。
+        // 背景服務與補位前的清理都用這一份（ReservationRepository、QueueRepository）。
+        public static List<byte> CompleteExpiredReservations(SqlConnection connection, byte? equipmentId, DateTime now)
+        {
+            return connection.Query<byte>(@"
+                DECLARE @Ended TABLE (EquipmentId TINYINT);
+
+                UPDATE r
+                SET r.Status = @CompletedStatus, r.EndTime = @Now
+                OUTPUT inserted.EquipmentId INTO @Ended
+                FROM Reservations r
+                INNER JOIN Equipment e ON r.EquipmentId = e.Id
+                WHERE r.Status = @InProgressStatus
+                  AND (@EquipmentId IS NULL OR r.EquipmentId = @EquipmentId)
+                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @Now;
+
+                SELECT DISTINCT EquipmentId FROM @Ended;",
+                new
+                {
+                    CompletedStatus = (int)ReservationStatus.Completed,
+                    InProgressStatus = (int)ReservationStatus.InProgress,
+                    EquipmentId = equipmentId, // null 會送出資料庫的 NULL，代表全部設備
+                    Now = now
+                }).ToList();
+        }
+
         public static void InsertReservation(SqlConnection connection, Reservation reservation, IDbTransaction? transaction = null)
         {
             connection.Execute(
