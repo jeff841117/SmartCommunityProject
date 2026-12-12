@@ -126,16 +126,25 @@ namespace SmartCommunity.Reservations
                 // 「現在開始用一次」還有沒有名額：和排隊補位用同一個算法（RepositorySqlHelper.GetAvailableSlotsNow），
                 // 已扣掉接下來這段使用時間內被未來預約保留的名額。
                 // 名額不夠時改走排隊，而不是侵占預約者的時段。
+                //
+                // 已經有人在排隊時，就算算出來有名額也一律排隊，不可以插隊：
+                // 結束使用、取消使用中會先改狀態、再去拿設備鎖補位，兩步之間若剛好有人立即預約，
+                // 會看到「空出來的名額」而直接開始用，排第一位的人反而補不上。
+                // 正常情況下有名額時排隊早就被補完了，所以「有名額又有人排隊」只會出現在這個空檔。
                 int currentUsers;
                 int availableSlots;
+                int waitingCount;
                 using (var slotConnection = _dbManager.CreateConnection())
                 {
                     slotConnection.Open();
                     currentUsers = RepositorySqlHelper.GetCurrentUsers(slotConnection, equipmentId);
                     availableSlots = RepositorySqlHelper.GetAvailableSlotsNow(slotConnection, equipment, taiwanTime);
+                    waitingCount = slotConnection.ExecuteScalar<int>(
+                        "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
+                        new { EquipmentId = equipmentId });
                 }
 
-                if (availableSlots > 0)
+                if (availableSlots > 0 && waitingCount == 0)
                 {
                     // 還有名額時，直接建立使用中的預約。
                     var reservation = new Reservation
@@ -156,19 +165,32 @@ namespace SmartCommunity.Reservations
                     };
                 }
 
-                // 沒有名額時，就改成加入排隊並回傳預估等待資訊。
-                // 這裡包含兩種情況：
+                // 不能直接開始時，就改成加入排隊並回傳預估等待資訊。
+                // 這裡包含三種情況：
                 // 1. 設備當下已滿
                 // 2. 雖然當下有空位，但後面已有未來預約先保留了容量
+                // 3. 有空位但已經有人在排隊（名額剛空出、補位還沒做完的空檔）
                 var queuePosition = AddToWaitingQueue(equipmentId, userKey);
                 var estimatedWaitTime = CalculateEstimatedWaitTime(equipment, queuePosition, taiwanTime);
+
+                string queuedMessage;
+                if (availableSlots > 0)
+                {
+                    queuedMessage = "目前已有其他人在排隊，已依順序加入排隊";
+                }
+                else if (currentUsers < equipment.MaxUsers)
+                {
+                    queuedMessage = "此設備後續時段已有未來預約保留名額，已改為加入排隊";
+                }
+                else
+                {
+                    queuedMessage = "設備已滿，已加入排隊";
+                }
 
                 return new ReservationResult
                 {
                     Success = true,
-                    Message = currentUsers < equipment.MaxUsers
-                        ? "此設備後續時段已有未來預約保留名額，已改為加入排隊"
-                        : "設備已滿，已加入排隊",
+                    Message = queuedMessage,
                     WaitingPosition = queuePosition,
                     EstimatedWaitTime = estimatedWaitTime,
                     ExpectedStartTime = taiwanTime.AddMinutes(estimatedWaitTime)
@@ -696,39 +718,23 @@ namespace SmartCommunity.Reservations
                 connection.Open();
 
                 // 這個流程的目的很明確：
-                // 找出所有已超時但狀態還停在使用中的預約，批次改成 Completed。
-                var expiredReservations = GetExpiredReservations(connection);
-                foreach (var reservation in expiredReservations)
+                // 找出所有已超時但狀態還停在使用中的預約，一次改成 Completed（見 RepositorySqlHelper.CompleteExpiredReservations）。
+                //
+                // 效能：以前每結束一筆就觸發一次補位與通知；同一台設備有 30 筆同時到期，就跑 30 次補位。
+                // 現在先全部結束，再「每台有空出名額的設備」補位一次、通知一次。
+                var endedEquipmentIds = RepositorySqlHelper.CompleteExpiredReservations(connection, null, _clock.Now);
+                foreach (var equipmentId in endedEquipmentIds)
                 {
                     try
                     {
-                        // WHERE 加上「目前仍是使用中」：
-                        // 從查詢到更新之間，使用者可能已經自己結束或被管理者取消，
-                        // 沒有這個條件會把已取消的紀錄改回已完成，還會多觸發一次補位。
-                        var updated = connection.Execute(@"
-                            UPDATE Reservations
-                            SET Status = @CompletedStatus, EndTime = @EndTime
-                            WHERE Id = @Id AND Status = @InProgressStatus",
-                            new
-                            {
-                                CompletedStatus = (int)ReservationStatus.Completed,
-                                InProgressStatus = (int)ReservationStatus.InProgress,
-                                EndTime = _clock.Now,
-                                Id = reservation.Id
-                            });
-                        if (updated == 0)
-                        {
-                            // 已經被別的流程處理過了，這裡不用再補位。
-                            continue;
-                        }
-
                         // 預約結束後，要立刻嘗試推進排隊，避免設備空著。
-                        _queueProcessingCoordinator.ProcessEquipmentQueue(reservation.EquipmentId);
-                        _equipmentStateNotifier.Notify(reservation.EquipmentId);
+                        _queueProcessingCoordinator.ProcessEquipmentQueue(equipmentId);
+                        _equipmentStateNotifier.Notify(equipmentId);
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "更新過期預約時發生錯誤（預約 {ReservationId}）", reservation.Id);
+                        // 一台設備失敗不影響其他設備。
+                        _logger.LogError(ex, "過期預約結束後補位時發生錯誤（設備 {EquipmentId}）", equipmentId);
                     }
                 }
 
@@ -747,16 +753,17 @@ namespace SmartCommunity.Reservations
         // 這一輪再把 Dictionary 收斂成明確 DTO，讓欄位意義更清楚。
         public List<ActiveReservationItem> GetActiveReservations(string userKey)
         {
-            // 先清掉過期資料，再查目前使用中的資料，避免畫面顯示舊狀態。
-            AutoCompleteExpiredReservations();
-
+            // 查詢不再順便做寫入：以前每次開「我的預約」都會先跑一整套過期處理（結束預約、補位、到點流轉），
+            // 讀取頁面變成會改資料，也拖慢頁面。過期處理交給背景服務（每分鐘一次）。
+            // 為了不在這一分鐘內顯示「時間其實已經到了」的預約，SQL 直接排除使用時間已過的紀錄。
             using var connection = _dbManager.CreateConnection();
             // 會員自己的清單原本就不填 StatusText / StatusCssClass（畫面自己顯示），維持原樣。
             return connection.Query<ActiveReservationItem>(
                 ActiveReservationSelectSql + @"
                 WHERE r.UserId = @UserId AND r.Status = @Status
+                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) > @Now
                 ORDER BY r.StartTime DESC",
-                new { UserId = userKey, Status = (int)ReservationStatus.InProgress }).ToList();
+                new { UserId = userKey, Status = (int)ReservationStatus.InProgress, Now = _clock.Now }).ToList();
         }
 
         public List<ScheduledReservationItem> GetScheduledReservations(string userKey)
@@ -795,6 +802,10 @@ namespace SmartCommunity.Reservations
         // 為什麼用「篩選」而不是刪除：以前讀「我的預約」時會順手刪掉一個月前的紀錄，
         // 讀取動作改到資料，而且刪了就救不回來。現在資料一律保留，畫面要顯示多久由呼叫端決定。
         // 之後若真的要清舊資料，應該另做排程或管理功能，不要放回讀取流程裡。
+        //
+        // 使用時間已到、但背景服務（每分鐘一次）還沒把它改成已完成的使用中預約，也先放進歷史並顯示成「已完成」，
+        // 結束時間用「開始時間 + 使用時間」。否則它會從「使用中」清單消失（那邊已排除時間已到的紀錄），
+        // 卻還沒出現在歷史，使用者最多一分鐘兩邊都找不到。這裡只是顯示，不改資料。
         public List<HistoryReservationItem> GetHistoryReservations(string userKey, DateTime? since = null)
         {
             using var connection = _dbManager.CreateConnection();
@@ -804,18 +815,24 @@ namespace SmartCommunity.Reservations
                        e.equipmentName AS EquipmentName,
                        r.UserId,
                        r.StartTime,
-                       r.EndTime,
+                       CASE WHEN r.Status = @InProgressStatus
+                            THEN DATEADD(MINUTE, e.AvailableTime, r.StartTime)
+                            ELSE r.EndTime END AS EndTime,
                        r.ReservationTime,
-                       r.Status
+                       CASE WHEN r.Status = @InProgressStatus THEN @CompletedStatus ELSE r.Status END AS Status
                 FROM Reservations r
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
-                WHERE r.UserId = @UserId AND r.Status IN (@CompletedStatus, @CancelledStatus)
+                WHERE r.UserId = @UserId
+                  AND (r.Status IN (@CompletedStatus, @CancelledStatus)
+                       OR (r.Status = @InProgressStatus AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @Now))
                   AND (@Since IS NULL OR r.ReservationTime >= @Since)
                 ORDER BY r.ReservationTime DESC",
                 new
                 {
                     UserId = userKey,
                     Since = since,
+                    Now = _clock.Now,
+                    InProgressStatus = (int)ReservationStatus.InProgress,
                     CompletedStatus = (int)ReservationStatus.Completed,
                     CancelledStatus = (int)ReservationStatus.Cancelled
                 }).ToList();
@@ -1386,20 +1403,6 @@ namespace SmartCommunity.Reservations
             return $"目前已保留 {forecast.ReservedCapacityCount} 個名額，依現況推算可正常開始使用。";
         }
 
-        // 先把過期預約整理成清單，再進行更新，
-        // 這樣可以避免一邊讀取資料，一邊修改同一批資料造成流程混亂。
-        private List<ExpiredReservationInfo> GetExpiredReservations(SqlConnection connection)
-        {
-            // INNER JOIN 保證四個欄位都有值；若真的是 NULL，Dapper 會保留屬性的預設值（0 / 空字串），和改寫前一樣。
-            return connection.Query<ExpiredReservationInfo>(@"
-                SELECT r.Id, r.EquipmentId, r.UserId, e.AvailableTime
-                FROM Reservations r
-                INNER JOIN Equipment e ON r.EquipmentId = e.Id
-                WHERE r.Status = @Status
-                  AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime",
-                new { Status = (int)ReservationStatus.InProgress, CurrentTime = _clock.Now }).ToList();
-        }
-
         // 未來預約查詢的原始資料列（還沒做風險估算）。
         private class ScheduledReservationRow
         {
@@ -1412,14 +1415,6 @@ namespace SmartCommunity.Reservations
             public DateTime? ReservedEndTime { get; set; }
             public int? DurationMinutes { get; set; }
             public int Status { get; set; }
-        }
-
-        private class ExpiredReservationInfo
-        {
-            public int Id { get; set; }
-            public byte EquipmentId { get; set; }
-            public string UserId { get; set; } = string.Empty;
-            public short AvailableTime { get; set; }
         }
 
         // 這是第二階段「預約到點後流轉」的核心：
