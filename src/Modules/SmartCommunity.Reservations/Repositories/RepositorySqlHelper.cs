@@ -1,5 +1,6 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
+using System.Data;
 
 namespace SmartCommunity.Reservations
 {
@@ -9,6 +10,34 @@ namespace SmartCommunity.Reservations
     // 2. 後面若欄位調整，只要集中改少數地方
     internal static class RepositorySqlHelper
     {
+        // 交易裡查「某一台設備」的資料時用的索引提示。
+        //
+        // 為什麼要指定索引：設備鎖只擋同一台設備，不同設備的交易會同時進行。
+        // WaitingQueue、Reservations 資料量小時，資料庫常選擇整張表掃描，掃到「另一台設備的交易剛寫入、還沒提交」的資料列就會等待；
+        // 兩台互相等對方 → 死結（錯誤 1205，並行測試實測可重現）。
+        // 指定以 EquipmentId 開頭的索引後，查詢只會碰到自己這台設備的資料列，不會去等別台。
+        // 兩個索引都由 0001_Baseline.sql 建立；之後若改名或刪除索引，這裡要一起改。
+        public const string WaitingQueueByEquipmentHint = "WITH (INDEX(IX_WaitingQueue_EquipmentId_QueueStatus_QueuePosition))";
+        public const string ReservationsByEquipmentHint = "WITH (INDEX(IX_Reservations_EquipmentId_Status))";
+
+        // 多步驟交易遇到死結被資料庫選為犧牲者（錯誤 1205）時，整組寫入已經自動還原，可以安全地從頭再做一次。
+        // 索引提示已經避開最常見的情況，這裡是保底：最多做 3 次，每次之間隨機等一小段，避免兩邊又同時撞上。
+        // action 裡要自己開交易、提交（每次重試都是全新的交易）。
+        public static T WithDeadlockRetry<T>(Func<T> action, int maxAttempts = 3)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return action();
+                }
+                catch (SqlException ex) when (ex.Number == 1205 && attempt < maxAttempts)
+                {
+                    Thread.Sleep(Random.Shared.Next(20, 80));
+                }
+            }
+        }
+
         // 讀設備用的 SQL。故意用 SELECT *：舊資料表若還沒有 EquipmentCategory 欄位，
         // Dapper 找不到對應欄位就不會覆寫，Equipment 會保留預設值「場館」，前台篩選不會因此失敗。
         public const string SelectEquipmentSql = "SELECT * FROM Equipment";
@@ -86,7 +115,8 @@ namespace SmartCommunity.Reservations
             return Math.Max(0, equipment.MaxUsers - reserved - currentUsers);
         }
 
-        public static void InsertReservation(SqlConnection connection, Reservation reservation)
+        // transaction：在多步驟寫入的交易裡呼叫時傳進來（例如補位），單獨寫入時不用給。
+        public static void InsertReservation(SqlConnection connection, Reservation reservation, IDbTransaction? transaction = null)
         {
             connection.Execute(
                 "INSERT INTO Reservations (EquipmentId, UserId, StartTime, ReservationTime, Status) VALUES (@EquipmentId, @UserId, @StartTime, @ReservationTime, @Status)",
@@ -97,7 +127,8 @@ namespace SmartCommunity.Reservations
                     reservation.StartTime,
                     reservation.ReservationTime,
                     Status = (int)reservation.Status // 列舉明確轉成 int，和資料表欄位型別一致
-                });
+                },
+                transaction);
         }
 
     }
