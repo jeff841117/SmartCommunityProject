@@ -29,6 +29,11 @@ namespace SmartCommunity.Reservations
 
                         // 每分鐘檢查一次過期預約
                         reservationService.AutoCompleteExpiredReservations();
+
+                        // 保底：每分鐘把每一台設備的排隊都檢查一次。
+                        // 例如未來預約保留的時段過了、或到了開放時間，名額空出來時沒有其他事件會觸發補位，
+                        // 靠這裡在一分鐘內補上；正常情況沒有空位，這一步只是幾個查詢。
+                        scope.ServiceProvider.GetRequiredService<QueueProcessingCoordinator>().ProcessAllQueues();
                         // 每分鐘一行的例行紀錄用 Debug 等級：正式站預設只記 Information 以上，
                         // 不然 pm2 的 log 一年會累積幾十萬行。要追查時把這個類別的 LogLevel 調成 Debug 即可。
                         // 啟動、停止與錯誤仍用 Information / Error，照常寫進 log。
