@@ -38,6 +38,54 @@ namespace SmartCommunity.Reservations
                 new { EquipmentId = equipmentId }).ToList();
         }
 
+        // 開放時間判斷：立即預約與排隊補位共用，兩個流程才不會一個擋、一個放。
+        // 目前只支援同一天內的開放時段；之後若有跨日營業（例如 22:00～02:00），改這裡即可。
+        public static bool IsWithinOperatingHours(Equipment equipment, DateTime currentTime)
+        {
+            var currentTimeOfDay = currentTime.TimeOfDay;
+            return currentTimeOfDay >= equipment.OpenTime && currentTimeOfDay <= equipment.CloseTime;
+        }
+
+        // 某個時段已被「未來預約」保留掉幾個名額（狀態為已預約、預約但預估要排隊）。
+        // 立即預約、排隊補位、建立 / 調整未來預約都用這一份，避免各算各的。
+        // excludeReservationId：調整某一筆預約時，不要把它自己算進去。
+        // 已知限制：算的是「和這段時間重疊的預約筆數」，前後相接、不會同時存在的兩筆（10-11 點、11-12 點）會算成 2。
+        // 結果只會偏保守（少放人、不會超賣）。之後要更精準，改成算「這段時間內同時存在的最大筆數」。
+        public static int GetReservedCapacityCount(
+            SqlConnection connection,
+            byte equipmentId,
+            DateTime reservedStartTime,
+            DateTime reservedEndTime,
+            int? excludeReservationId = null)
+        {
+            return connection.ExecuteScalar<int>(@"
+                SELECT COUNT(*)
+                FROM Reservations
+                WHERE EquipmentId = @EquipmentId
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
+                  AND (@ExcludeReservationId IS NULL OR Id <> @ExcludeReservationId)
+                  AND ReservedStartTime < @ReservedEndTime
+                  AND ReservedEndTime > @ReservedStartTime",
+                new
+                {
+                    EquipmentId = equipmentId,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                    ExcludeReservationId = excludeReservationId, // null 會送出資料庫的 NULL
+                    ReservedStartTime = reservedStartTime,
+                    ReservedEndTime = reservedEndTime
+                });
+        }
+
+        // 「現在開始用一次」最多還能再進幾個人：最大人數 − 使用中人數 − 這段時間被未來預約保留的名額。
+        // 立即預約和排隊補位都用它判斷，所以排隊的人不會補進已經保留給預約者的名額。
+        public static int GetAvailableSlotsNow(SqlConnection connection, Equipment equipment, DateTime now)
+        {
+            var currentUsers = GetCurrentUsers(connection, equipment.Id);
+            var reserved = GetReservedCapacityCount(connection, equipment.Id, now, now.AddMinutes(equipment.AvailableTime));
+            return Math.Max(0, equipment.MaxUsers - reserved - currentUsers);
+        }
+
         public static void InsertReservation(SqlConnection connection, Reservation reservation)
         {
             connection.Execute(

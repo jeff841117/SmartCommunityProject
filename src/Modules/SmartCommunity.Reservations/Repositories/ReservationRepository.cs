@@ -122,18 +122,19 @@ namespace SmartCommunity.Reservations
                     return new ReservationResult { Success = false, Message = "不在設備開放時間內" };
                 }
 
-                var currentUsers = GetCurrentUsers(equipmentId);
-                var futureReservedCapacityCount = GetReservedCapacityCount(
-                    equipmentId,
-                    taiwanTime,
-                    taiwanTime.AddMinutes(equipment.AvailableTime));
+                // 「現在開始用一次」還有沒有名額：和排隊補位用同一個算法（RepositorySqlHelper.GetAvailableSlotsNow），
+                // 已扣掉接下來這段使用時間內被未來預約保留的名額。
+                // 名額不夠時改走排隊，而不是侵占預約者的時段。
+                int currentUsers;
+                int availableSlots;
+                using (var slotConnection = _dbManager.CreateConnection())
+                {
+                    slotConnection.Open();
+                    currentUsers = RepositorySqlHelper.GetCurrentUsers(slotConnection, equipmentId);
+                    availableSlots = RepositorySqlHelper.GetAvailableSlotsNow(slotConnection, equipment, taiwanTime);
+                }
 
-                // 立即預約不能只看「現在還有沒有空位」。
-                // 如果這次立即使用會侵占後面已經被未來預約保留的容量，
-                // 就必須改走排隊，而不是直接開始使用。
-                var effectiveCurrentCapacity = Math.Max(0, equipment.MaxUsers - futureReservedCapacityCount);
-
-                if (currentUsers < effectiveCurrentCapacity)
+                if (availableSlots > 0)
                 {
                     // 還有名額時，直接建立使用中的預約。
                     var reservation = new Reservation
@@ -159,12 +160,12 @@ namespace SmartCommunity.Reservations
                 // 1. 設備當下已滿
                 // 2. 雖然當下有空位，但後面已有未來預約先保留了容量
                 var queuePosition = AddToWaitingQueue(equipmentId, userKey);
-                var estimatedWaitTime = CalculateEstimatedWaitTime(equipment, queuePosition);
+                var estimatedWaitTime = CalculateEstimatedWaitTime(equipment, queuePosition, taiwanTime);
 
                 return new ReservationResult
                 {
                     Success = true,
-                    Message = futureReservedCapacityCount > 0 && currentUsers < equipment.MaxUsers
+                    Message = currentUsers < equipment.MaxUsers
                         ? "此設備後續時段已有未來預約保留名額，已改為加入排隊"
                         : "設備已滿，已加入排隊",
                     WaitingPosition = queuePosition,
@@ -354,6 +355,22 @@ namespace SmartCommunity.Reservations
 
             var currentStatus = (ReservationStatus)statusValue.Value;
 
+            // 哪些狀態可以取消：
+            // - 已預約、預約但預估要排隊：可以取消（還沒開始用）。
+            // - 使用中：可以取消，取消後空出名額要補位。
+            // - 排隊中（預約到點轉排隊）：改走取消排隊流程，排隊紀錄、順位、原預約一起處理，不會留下孤兒排隊紀錄。
+            // - 已完成、已取消：不能再取消，否則歷史紀錄會被改掉。
+            // 之後若新增狀態，在這裡決定它能不能取消。
+            if (currentStatus == ReservationStatus.Waiting)
+            {
+                return _queueProcessingCoordinator.CancelQueueOfReservation(reservationId, userKey);
+            }
+
+            if (currentStatus is not (ReservationStatus.Scheduled or ReservationStatus.ScheduledQueueExpected or ReservationStatus.InProgress))
+            {
+                return false;
+            }
+
             // UPDATE 加上「狀態仍是剛才讀到的狀態」：
             // 讀取和更新之間，背景服務可能已把未來預約轉成使用中。沒有這個條件，
             // 會把使用中的紀錄改成已取消，卻因為 currentStatus 是舊值而不觸發補位，人數算錯。
@@ -372,15 +389,14 @@ namespace SmartCommunity.Reservations
                 return false;
             }
 
-            // 為了維持既有行為，如果取消的是使用中預約，
-            // 仍透過舊流程觸發設備狀態更新。
-            if (currentStatus == ReservationStatus.InProgress)
+            // 取消後馬上試一次補位：
+            // - 取消使用中：空出正在用的名額；
+            // - 取消未來預約：補位會扣掉未來預約保留的名額，取消後保留的名額也空出來了。
+            // 不在這裡補，排隊的人要等背景服務下一輪（最多 1 分鐘）才補上。
+            var reservation = GetReservationById(reservationId);
+            if (reservation != null)
             {
-                var reservation = GetReservationById(reservationId);
-                if (reservation != null)
-                {
-                    _queueProcessingCoordinator.ProcessEquipmentQueue(reservation.EquipmentId);
-                }
+                _queueProcessingCoordinator.ProcessEquipmentQueue(reservation.EquipmentId);
             }
 
             return true;
@@ -486,7 +502,7 @@ namespace SmartCommunity.Reservations
 
             // 更新時再檢查一次狀態：讀取之後背景服務可能已把它轉成使用中，
             // 這時不可以改成已取消，否則使用中人數少算、可能超賣。
-            return connection.Execute(@"
+            var cancelled = connection.Execute(@"
                 UPDATE Reservations
                 SET Status = @Status,
                     CancelledAt = @CancelledAt,
@@ -504,6 +520,14 @@ namespace SmartCommunity.Reservations
                     CancelledByUserId = managerUserId, // null 會存成資料庫的 NULL
                     Id = reservationId
                 }) > 0;
+
+            // 保留的名額空出來了：馬上試一次補位（原因同 CancelReservation）。
+            if (cancelled)
+            {
+                _queueProcessingCoordinator.ProcessEquipmentQueue(result.Value);
+            }
+
+            return cancelled;
         }
 
         // 管理者調整未來預約時段時，要重新套用一遍未來預約規則。
@@ -594,6 +618,10 @@ namespace SmartCommunity.Reservations
                         Message = "調整預約時段失敗，請稍後再試"
                     };
                 }
+
+                // 原本的時段不再保留：如果排隊的人是因為原時段的保留名額補不上，現在可以補了。
+                // 設備鎖可重入（同一個執行緒），在鎖內呼叫補位不會卡住。
+                _queueProcessingCoordinator.ProcessEquipmentQueue(lockEquipmentId.Value);
 
                 return new ReservationResult
                 {
@@ -897,24 +925,10 @@ namespace SmartCommunity.Reservations
             DateTime reservedEndTime,
             int? excludeReservationId = null)
         {
+            // SQL 搬到 RepositorySqlHelper，排隊補位（QueueRepository）也用同一份。
             using var connection = _dbManager.CreateConnection();
-            return connection.ExecuteScalar<int>(@"
-                SELECT COUNT(*)
-                FROM Reservations
-                WHERE EquipmentId = @EquipmentId
-                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
-                  AND (@ExcludeReservationId IS NULL OR Id <> @ExcludeReservationId)
-                  AND ReservedStartTime < @ReservedEndTime
-                  AND ReservedEndTime > @ReservedStartTime",
-                new
-                {
-                    EquipmentId = equipmentId,
-                    ScheduledStatus = (int)ReservationStatus.Scheduled,
-                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
-                    ExcludeReservationId = excludeReservationId, // null 會送出資料庫的 NULL
-                    ReservedStartTime = reservedStartTime,
-                    ReservedEndTime = reservedEndTime
-                });
+            return RepositorySqlHelper.GetReservedCapacityCount(
+                connection, equipmentId, reservedStartTime, reservedEndTime, excludeReservationId);
         }
 
         // 排隊類型的中文說明不在資料表，查完後補上（QueueType 為 NULL 的舊資料已在 SQL 換成 1）。
@@ -1135,17 +1149,74 @@ namespace SmartCommunity.Reservations
 
         // 目前維持舊系統的簡化估算方式：
         // 排隊順位 * 設備平均使用時間。
-        private int CalculateEstimatedWaitTime(Equipment equipment, int queuePosition)
+        // 預估排第 queuePosition 位要等幾分鐘（AvailableTime 的單位本來就是分鐘）。
+        //
+        // 做法：把設備的每個名額想成一個「什麼時候會空出來」的時間：
+        // - 正在使用的名額：開始時間 + 使用時間；
+        // - 保留給未來預約的名額（接下來這段使用時間內會開始的預約）：那筆預約的結束時間，
+        //   因為現在開始用會壓到它，要等它用完才輪得到；
+        // - 其他沒人用的名額：現在。
+        // 再依排隊順序，每一位都拿「最早空出來」的名額，用完 AvailableTime 後那個名額再空出來。
+        // 輪到第 queuePosition 位時，那個名額空出的時間減掉現在，就是預估等待分鐘數（無條件進位）。
+        //
+        // 沒有算進去的：更後面才開始的未來預約、使用者提早結束。之後要更準，從這裡擴充。
+        private int CalculateEstimatedWaitTime(Equipment equipment, int queuePosition, DateTime now)
         {
-            return queuePosition * (equipment.AvailableTime / 60);
+            using var connection = _dbManager.CreateConnection();
+            var runningStarts = connection.Query<DateTime>(
+                "SELECT StartTime FROM Reservations WHERE EquipmentId = @EquipmentId AND Status = @Status",
+                new { EquipmentId = equipment.Id, Status = (int)ReservationStatus.InProgress }).ToList();
+
+            var slotFreeTimes = runningStarts
+                .Select(start => start.AddMinutes(equipment.AvailableTime))
+                .ToList();
+
+            // 和 GetReservedCapacityCount 用同樣的條件找出保留名額的預約（時段和「現在開始用一次」重疊）。
+            var reservedEnds = connection.Query<DateTime>(@"
+                SELECT ReservedEndTime
+                FROM Reservations
+                WHERE EquipmentId = @EquipmentId
+                  AND Status IN (@ScheduledStatus, @ScheduledQueueExpectedStatus)
+                  AND ReservedStartTime < @WindowEnd
+                  AND ReservedEndTime > @Now
+                ORDER BY ReservedEndTime",
+                new
+                {
+                    EquipmentId = equipment.Id,
+                    ScheduledStatus = (int)ReservationStatus.Scheduled,
+                    ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
+                    WindowEnd = now.AddMinutes(equipment.AvailableTime),
+                    Now = now
+                });
+            foreach (var reservedEnd in reservedEnds)
+            {
+                if (slotFreeTimes.Count >= equipment.MaxUsers)
+                {
+                    break;
+                }
+                slotFreeTimes.Add(reservedEnd);
+            }
+
+            while (slotFreeTimes.Count < Math.Max(1, (int)equipment.MaxUsers))
+            {
+                slotFreeTimes.Add(now);
+            }
+
+            var freeAt = now;
+            for (var position = 1; position <= Math.Max(1, queuePosition); position++)
+            {
+                slotFreeTimes.Sort();
+                freeAt = slotFreeTimes[0] < now ? now : slotFreeTimes[0];
+                slotFreeTimes[0] = freeAt.AddMinutes(equipment.AvailableTime);
+            }
+
+            return Math.Max(0, (int)Math.Ceiling((freeAt - now).TotalMinutes));
         }
 
         // 開放時間檢查先維持原規則，之後若有跨日營業需求再另外擴充。
-        private bool IsWithinOperatingHours(Equipment equipment, DateTime currentTime)
-        {
-            var currentTimeOfDay = currentTime.TimeOfDay;
-            return currentTimeOfDay >= equipment.OpenTime && currentTimeOfDay <= equipment.CloseTime;
-        }
+        // 和排隊補位共用同一個判斷（見 RepositorySqlHelper.IsWithinOperatingHours）。
+        private static bool IsWithinOperatingHours(Equipment equipment, DateTime currentTime) =>
+            RepositorySqlHelper.IsWithinOperatingHours(equipment, currentTime);
 
         // 用小方法包住 INSERT，可以讓主流程更像在讀業務規則。
         private void InsertReservation(Reservation reservation)
@@ -1349,7 +1420,8 @@ namespace SmartCommunity.Reservations
 
         // 這是第二階段「預約到點後流轉」的核心：
         // 1. 已到預約時間
-        // 2. 如果目前沒有人排隊且設備有空位，就直接轉為使用中
+        // 2. 設備還有空位就直接轉為使用中（就算有人在排隊：這個名額本來就保留給預約者，
+        //    排隊補位會扣掉未來預約保留的名額，所以排隊的人不會佔到這一格）
         // 3. 否則把這筆預約併入排隊尾端，等後續依順位補上
         private void ProcessDueScheduledReservations()
         {
@@ -1382,9 +1454,10 @@ namespace SmartCommunity.Reservations
                 }
 
                 var currentUsers = RepositorySqlHelper.GetCurrentUsers(connection, reservation.EquipmentId);
-                var waitingCount = GetWaitingQueueCount(connection, reservation.EquipmentId);
 
-                if (currentUsers < equipment.MaxUsers && waitingCount == 0)
+                // 以前多一個「沒人排隊」的條件，結果預約者到點時，只要有人排隊就得排到隊伍最後面，
+                // 預約等於沒有用。現在排隊補位不會佔用保留給預約者的名額，到點時有空位就直接開始。
+                if (currentUsers < equipment.MaxUsers)
                 {
                     // 回傳 false 代表這筆預約在等鎖期間已被取消或處理，不再通知。
                     if (PromoteScheduledReservationToInProgress(connection, reservation.Id))
@@ -1430,13 +1503,6 @@ namespace SmartCommunity.Reservations
                     ScheduledQueueExpectedStatus = (int)ReservationStatus.ScheduledQueueExpected,
                     CurrentTime = _clock.Now
                 }).ToList();
-        }
-
-        private static int GetWaitingQueueCount(SqlConnection connection, byte equipmentId)
-        {
-            return connection.ExecuteScalar<int>(
-                "SELECT COUNT(*) FROM WaitingQueue WHERE EquipmentId = @EquipmentId",
-                new { EquipmentId = equipmentId });
         }
 
         private static bool IsReservationAlreadyInQueue(SqlConnection connection, int reservationId)

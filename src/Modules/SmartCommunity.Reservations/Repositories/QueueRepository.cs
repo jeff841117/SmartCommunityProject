@@ -53,8 +53,8 @@ namespace SmartCommunity.Reservations
 
         public void ProcessAllQueues()
         {
-            // 先統一補做一次過期處理，避免排隊判斷拿到舊的使用中資料。
-            CompleteExpiredReservations();
+            // 先統一補做一次全部設備的過期處理，再逐台補位（每一台都會跑到，不會漏）。
+            CompleteExpiredReservations(null);
 
             foreach (var equipmentId in GetAllEquipmentIds())
             {
@@ -66,7 +66,10 @@ namespace SmartCommunity.Reservations
         {
             try
             {
-                CompleteExpiredReservations();
+                // 只結束「這一台」的過期預約。
+                // 以前這裡會順便結束所有設備的過期預約，卻只補這一台：背景服務處理 A 設備時，
+                // B 設備的預約被順便改成已完成，輪到 B 時更新影響 0 筆就跳過，B 的排隊者一直補不上。
+                CompleteExpiredReservations(equipmentId);
 
                 var equipment = GetEquipmentById(equipmentId);
                 if (equipment == null)
@@ -83,12 +86,18 @@ namespace SmartCommunity.Reservations
                 using var connection = _dbManager.CreateConnection();
                 connection.Open();
 
-                // 這裡的核心想法很簡單：
-                // 只要設備還有空位，而且還有人在排隊，就持續把最前面的人補上去。
-                var currentUsers = GetCurrentUsers(connection, equipmentId);
+                // 這裡的核心想法：
+                // 只要設備還有「可以現在開始用」的名額，而且還有人在排隊，就持續把最前面的人補上去。
+                // 名額的算法和立即預約相同（RepositorySqlHelper.GetAvailableSlotsNow）：
+                // 最大人數扣掉使用中的人，再扣掉接下來一段使用時間內已被未來預約保留的名額。
+                // 不在開放時間內就不補位，和立即預約一樣；開放後由背景服務每分鐘的 ProcessAllQueues 補上。
+                var now = _clock.Now;
+                var availableSlots = RepositorySqlHelper.IsWithinOperatingHours(equipment, now)
+                    ? RepositorySqlHelper.GetAvailableSlotsNow(connection, equipment, now)
+                    : 0;
                 var waitingList = GetWaitingQueue(connection, equipmentId);
 
-                while (currentUsers < equipment.MaxUsers && waitingList.Count > 0)
+                while (availableSlots > 0 && waitingList.Count > 0)
                 {
                     var nextInQueue = waitingList[0];
                     var promoted = false;
@@ -120,7 +129,7 @@ namespace SmartCommunity.Reservations
 
                         if (promoted)
                         {
-                            currentUsers++;
+                            availableSlots--;
                         }
                     }
 
@@ -233,6 +242,36 @@ namespace SmartCommunity.Reservations
             // 排序更新完後，再檢查這個設備是否有人可以立即補上。
             ProcessEquipmentQueue(equipmentId.Value);
             return true;
+        }
+
+        // 使用者從「我的預約」取消一筆「排隊中」（預約到點轉排隊）的預約。
+        // 找到這筆預約對應的排隊紀錄，走一般的取消排隊流程（刪排隊、取消原預約、重算順位、補位）。
+        // 找不到排隊紀錄（舊資料或異常資料）時，只把仍在排隊中的預約改成已取消，避免卡住。
+        public bool CancelQueueOfReservation(int reservationId, string userKey)
+        {
+            using var connection = _dbManager.CreateConnection();
+            connection.Open();
+
+            var queueId = connection.ExecuteScalar<int?>(
+                "SELECT TOP 1 Id FROM WaitingQueue WHERE ReservationId = @ReservationId AND UserId = @UserId",
+                new { ReservationId = reservationId, UserId = userKey });
+            if (queueId.HasValue)
+            {
+                return CancelQueue(queueId.Value, userKey);
+            }
+
+            return connection.Execute(@"
+                UPDATE Reservations
+                SET Status = @Cancelled, CancelledAt = @Now
+                WHERE Id = @Id AND UserId = @UserId AND Status = @Waiting",
+                new
+                {
+                    Cancelled = (int)ReservationStatus.Cancelled,
+                    Waiting = (int)ReservationStatus.Waiting,
+                    Now = _clock.Now,
+                    Id = reservationId,
+                    UserId = userKey
+                }) == 1;
         }
 
         // 管理者取消排隊時，不需要比對目前登入的使用者，
@@ -380,12 +419,14 @@ namespace SmartCommunity.Reservations
 
         // QueueRepository 先自行補做過期清理，
         // 這樣排隊流程就不需要再回跳 LegacyReservationFlowBridge 的過期處理。
-        private void CompleteExpiredReservations()
+        // equipmentId 為 null：處理全部設備（ProcessAllQueues 用，之後會逐台補位）；
+        // 有值：只處理這一台（ProcessEquipmentQueue 用，避免把別台改成已完成卻沒有補位）。
+        private void CompleteExpiredReservations(byte? equipmentId)
         {
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            var expiredReservations = GetExpiredReservations(connection);
+            var expiredReservations = GetExpiredReservations(connection, equipmentId);
             if (!expiredReservations.Any())
             {
                 return;
@@ -414,17 +455,19 @@ namespace SmartCommunity.Reservations
             }
         }
 
-        private List<ExpiredQueueReservationInfo> GetExpiredReservations(SqlConnection connection)
+        private List<ExpiredQueueReservationInfo> GetExpiredReservations(SqlConnection connection, byte? equipmentId)
         {
             return connection.Query<ExpiredQueueReservationInfo>(@"
                 SELECT r.Id, r.EquipmentId
                 FROM Reservations r
                 INNER JOIN Equipment e ON r.EquipmentId = e.Id
                 WHERE r.Status = @Status
+                  AND (@EquipmentId IS NULL OR r.EquipmentId = @EquipmentId)
                   AND DATEADD(MINUTE, e.AvailableTime, r.StartTime) <= @CurrentTime",
                 new
                 {
                     Status = (int)ReservationStatus.InProgress,
+                    EquipmentId = equipmentId, // null 會送出資料庫的 NULL，代表全部設備
                     CurrentTime = _clock.Now
                 }).ToList();
         }

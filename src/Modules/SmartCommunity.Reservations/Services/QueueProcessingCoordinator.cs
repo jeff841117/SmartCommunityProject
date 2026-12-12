@@ -22,5 +22,11 @@ namespace SmartCommunity.Reservations
         {
             _queueRepository.ProcessAllQueues();
         }
+
+        // 取消一筆「排隊中」的預約：交給排隊流程一起處理排隊紀錄與順位（見 QueueRepository.CancelQueueOfReservation）。
+        public bool CancelQueueOfReservation(int reservationId, string userKey)
+        {
+            return _queueRepository.CancelQueueOfReservation(reservationId, userKey);
+        }
     }
 }

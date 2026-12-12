@@ -80,12 +80,14 @@ namespace SmartCommunity.Tests
             Assert.False(duplicate.Success);
             Assert.Equal("您在此設備已有進行中的預約，無法重複預約", duplicate.Message);
 
-            // 滿額：加入排隊，回傳順位與預估等待（順位 × 使用小時數）。
+            // 滿額：加入排隊，回傳順位與預估等待（單位是分鐘）。
+            // rw_a 剛開始用 120 分鐘的設備，排第 1 位約等 120 分鐘。
+            // （以前算成「順位 × 使用小時數」= 2，單位錯了；規則見 ReservationQueueRuleTests 的預估等待時間測試。）
             var queued = reservations.CreateReservation(equipmentId, "rw_b");
             Assert.True(queued.Success);
             Assert.Equal("設備已滿，已加入排隊", queued.Message);
             Assert.Equal(1, queued.WaitingPosition);
-            Assert.Equal(2, queued.EstimatedWaitTime);
+            Assert.Equal(120, queued.EstimatedWaitTime);
             Assert.NotNull(queued.ExpectedStartTime);
 
             using (var connection = new SqlConnection(TestDatabase.ConnectionString))
