@@ -9,8 +9,8 @@ namespace SmartCommunity.Reservations
     public partial class ReservationRepository
     {
         // ── 取消與結束使用：會員自己操作、管理員強制操作 ──
-        // 會員取消照 ReservationStatusRules 判斷；管理員取消未來預約在查詢與 UPDATE 都檢查狀態；
-        // 結束使用、管理員強制結束目前只在查詢時檢查「使用中」，UPDATE 沒有狀態條件（之後可改用同一張表並在 UPDATE 加條件）。
+        // 能不能取消／結束照 ReservationStatusRules 判斷；真正寫入的 UPDATE 也都帶狀態條件，
+        // 查完到寫入之間若別人先改了狀態，影響 0 筆就回傳失敗，不會蓋掉別人的結果。
         // 成功後都會呼叫補位，讓空出來的名額馬上給排隊的人。
 
         // 取消預約這一輪已經正式搬到 Repository。
@@ -85,19 +85,28 @@ namespace SmartCommunity.Reservations
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            var result = connection.ExecuteScalar<byte?>(
-                "SELECT EquipmentId FROM Reservations WHERE Id = @Id AND UserId = @UserId AND Status = @Status",
-                new { Id = reservationId, UserId = userKey, Status = (int)ReservationStatus.InProgress });
-            if (result == null)
+            // Dapper 對值元組是「依欄位順序」對應：SELECT 的順序要和 (EquipmentId, Status) 一致。
+            var target = connection.QuerySingleOrDefault<(byte EquipmentId, int Status)?>(
+                "SELECT EquipmentId, Status FROM Reservations WHERE Id = @Id AND UserId = @UserId",
+                new { Id = reservationId, UserId = userKey });
+            if (target == null || !ReservationStatusRules.CanEndUsage((ReservationStatus)target.Value.Status))
             {
                 return false;
             }
 
-            var equipmentId = result.Value;
+            var equipmentId = target.Value.EquipmentId;
 
+            // UPDATE 也要求「還是使用中」：查詢之後如果管理員或背景服務已經先結束了這筆，
+            // 這裡會影響 0 筆並回傳失敗，不會蓋掉對方記下的結束時間，也不會多跑一次補位。
             var rowsAffected = connection.Execute(
-                "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id",
-                new { Status = (int)ReservationStatus.Completed, EndTime = _clock.Now, Id = reservationId });
+                "UPDATE Reservations SET Status = @Status, EndTime = @EndTime WHERE Id = @Id AND Status = @InProgressStatus",
+                new
+                {
+                    Status = (int)ReservationStatus.Completed,
+                    EndTime = _clock.Now,
+                    Id = reservationId,
+                    InProgressStatus = (int)ReservationStatus.InProgress
+                });
             if (rowsAffected <= 0)
             {
                 return false;
@@ -114,15 +123,16 @@ namespace SmartCommunity.Reservations
             using var connection = _dbManager.CreateConnection();
             connection.Open();
 
-            var result = connection.ExecuteScalar<byte?>(
-                "SELECT EquipmentId FROM Reservations WHERE Id = @Id AND Status = @Status",
-                new { Id = reservationId, Status = (int)ReservationStatus.InProgress });
-            if (result == null)
+            // 欄位順序要和值元組一致（見 EndUsage）。
+            var target = connection.QuerySingleOrDefault<(byte EquipmentId, int Status)?>(
+                "SELECT EquipmentId, Status FROM Reservations WHERE Id = @Id",
+                new { Id = reservationId });
+            if (target == null || !ReservationStatusRules.CanEndUsage((ReservationStatus)target.Value.Status))
             {
                 return false;
             }
 
-            var equipmentId = result.Value;
+            var equipmentId = target.Value.EquipmentId;
 
             var endedAt = _clock.Now;
             var rowsAffected = connection.Execute(@"
@@ -132,7 +142,7 @@ namespace SmartCommunity.Reservations
                     ActualEndTime = @ActualEndTime,
                     EndedByType = @EndedByType,
                     EndedByUserId = @EndedByUserId
-                WHERE Id = @Id",
+                WHERE Id = @Id AND Status = @InProgressStatus", // 理由同 EndUsage：別人已先結束就不覆蓋結束者
                 new
                 {
                     Status = (int)ReservationStatus.Completed,
@@ -140,7 +150,8 @@ namespace SmartCommunity.Reservations
                     ActualEndTime = endedAt,
                     EndedByType = 2, // 2 = 管理者結束
                     EndedByUserId = managerUserId, // null 會存成資料庫的 NULL
-                    Id = reservationId
+                    Id = reservationId,
+                    InProgressStatus = (int)ReservationStatus.InProgress
                 });
             if (rowsAffected <= 0)
             {
